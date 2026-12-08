@@ -9,7 +9,7 @@ against the price table in config.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from agent import config
@@ -35,6 +35,7 @@ def get_llm(runnable_config: dict[str, Any] | None = None):
 
 # ── Cost computation ───────────────────────────────────────────────────
 
+
 @dataclass
 class LLMCallRecord:
     """A single LLM call record, for cost reporting in the CLI and evals."""
@@ -44,7 +45,7 @@ class LLMCallRecord:
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
-    cost_usd: float              # actual cost (0 for a free model)
+    cost_usd: float  # actual cost (0 for a free model)
     theoretical_cost_usd: float  # theoretical cost (via an equivalent paid model)
 
     def as_dict(self) -> dict[str, Any]:

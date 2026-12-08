@@ -1,0 +1,4 @@
+# Normalize line endings to LF in the repo (consistent ruff format on CI).
+* text=auto eol=lf
+*.png binary
+*.ico binary

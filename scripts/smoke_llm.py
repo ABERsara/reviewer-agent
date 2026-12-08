@@ -32,8 +32,10 @@ def main() -> int:
 
     tracing = os.environ.get("LANGSMITH_TRACING", "").lower() == "true"
     print(f"[INFO] מודל: {config.DEFAULT_MODEL}")
-    print(f"[INFO] LangSmith tracing: {'פעיל' if tracing else 'כבוי'}"
-          f" (פרויקט: {os.environ.get('LANGSMITH_PROJECT', '—')})")
+    print(
+        f"[INFO] LangSmith tracing: {'פעיל' if tracing else 'כבוי'}"
+        f" (פרויקט: {os.environ.get('LANGSMITH_PROJECT', '—')})"
+    )
 
     llm = get_llm({"configurable": {"model": config.DEFAULT_MODEL}})
 
@@ -46,11 +48,15 @@ def main() -> int:
 
     rec = record_call("smoke", config.DEFAULT_MODEL, reply)
     print("\n--- עלות ושימוש ---")
-    print(f"  tokens: prompt={rec.prompt_tokens}  completion={rec.completion_tokens}"
-          f"  total={rec.total_tokens}")
+    print(
+        f"  tokens: prompt={rec.prompt_tokens}  completion={rec.completion_tokens}"
+        f"  total={rec.total_tokens}"
+    )
     print(f"  עלות בפועל:    ${rec.cost_usd:.6f}")
-    print(f"  עלות תיאורטית: ${rec.theoretical_cost_usd:.6f}"
-          f"  (לפי {equivalent_paid_model(config.DEFAULT_MODEL)})")
+    print(
+        f"  עלות תיאורטית: ${rec.theoretical_cost_usd:.6f}"
+        f"  (לפי {equivalent_paid_model(config.DEFAULT_MODEL)})"
+    )
 
     if tracing:
         print("\n[INFO] אם ה-tracing פעיל — הריצה אמורה להופיע ב-https://smith.langchain.com")
