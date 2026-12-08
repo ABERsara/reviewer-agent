@@ -1,0 +1,27 @@
+# Secrets — never committed
+.env
+.env.*
+!.env.example
+
+# Internal working docs — not committed
+CLAUDE.md
+
+# Dev environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Build & distribution artifacts
+build/
+dist/
+*.spec
+
+# Runtime output
+reports/
+
+# OS
+.DS_Store
+Thumbs.db

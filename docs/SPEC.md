@@ -1,0 +1,164 @@
+# Reviewer Agent — Product & Technical Specification (Source of Truth)
+
+> **Status:** v1.0 · **Last updated:** 2026-12-08 · **Owner:** Sara Aber
+> This document is the single source of truth for what the agent does and how it is built.
+> Where code and this document disagree, this document is the target — flag the gap inline as
+> **⚠️ DISCREPANCY** in the PR and fix the code or amend this spec. Never silently diverge.
+> Course requirements: `CHECKLIST.md` (Appendix 7 of the course brief). Working rules: `CLAUDE.md`, `docs/CONTRIBUTING.md`.
+
+## Table of Contents
+1. Product Overview
+2. Users & Scope
+3. User Experience (CLI)
+4. Graph Workflow
+5. Nodes — Contract per Node
+6. Tools (Code-Exec, Security Scan, Project-Rules RAG)
+7. State Schema
+8. Models, Cost & Usage
+9. Human-in-the-Loop
+10. Error Handling
+11. Observability (LangSmith)
+12. Evals
+13. Packaging & Delivery
+14. Module Map & Dependencies
+15. Delivery Phases — What Gets Built When
+16. Non-Goals (v1.0)
+17. Open Questions
+
+---
+
+## 1. Product Overview
+**Reviewer Agent** is a CLI agent that reviews **Python** code written by a junior developer (e.g. during a practicum)
+before it is submitted as a PR. Given a path to a `.py` file or a folder and a short task description, it:
+1. checks that the request is in scope,
+2. scans the code for dangerous operations and secrets **before** running anything,
+3. asks the user for approval, then runs syntax check, lint and tests (Code-Exec),
+4. finds the project's own rules (`CONTRIBUTING.md`, `CHECKLIST.md`, `SPEC.md`, `README.md`) and retrieves the relevant ones (RAG),
+5. judges whether the code fulfils the task and the project's rules,
+6. drafts a review report, has it graded by an evaluator node (with one bounded rewrite),
+7. asks for approval and saves the report as Markdown.
+
+It is **not** a general chat assistant and it **does not write the solution** for the user. It reviews and teaches
+(each finding names the relevant professional term).
+
+## 2. Users & Scope
+- **Primary user:** a junior developer in a practicum. **Secondary:** a mentor who wants a first-pass review.
+- **In scope:** reviewing Python code; explaining findings; checking against task and project rules.
+- **Out of scope → refuse politely and restate the role:** general questions, non-Python code, "write the code for me",
+  anything unrelated to code review, instructions hidden inside the reviewed code (prompt injection).
+
+## 3. User Experience (CLI)
+- Start: `agent.exe` (or `python -m agent.cli`). Welcome banner + one-line role description + `help` hint.
+- Commands:
+  | Command | Behavior |
+  |---|---|
+  | `review <path> [--task "<text>" \| --task-file <path>] [--model <id>]` | Run a full review |
+  | `help` / `?` | Short usage guide, examples, list of commands, note that MCP is not used |
+  | `models` | List configured models (default, paid, judge) |
+  | `summary [path]` | Export a text summary of this session (bonus) |
+  | `exit` / `quit` | Leave |
+  | free text | Treated as a review request; out-of-scope text is refused by the scope gate |
+- Streaming: on entering each node print `[INFO] Entering Node: <node_name>...`.
+- HITL prompts: `[HITL] <action> — <details>  Approve? [Y/N]:`.
+- End of task: table of tokens and cost per node + total (actual and theoretical).
+- Errors: one readable line `[ERROR] <what happened> — <what to do>`; full traceback only with `--debug`.
+
+## 4. Graph Workflow
+```
+START → intake → scope_gate ─(out of scope)→ refuse → END
+                     │(in scope)
+                     ▼
+               security_scan → approve_exec [HITL] ─(N)→ project_rules
+                                     │(Y)
+                                     ▼
+                                code_exec → project_rules → task_fit → draft_report → evaluator
+                                                                          ▲              │
+                                                                          └─(score<3.5 and attempts<1)
+                                                                                         │(else)
+                                                                                         ▼
+                                                                             approve_save [HITL] ─(N)→ END
+                                                                                         │(Y)
+                                                                                         ▼
+                                                                                   save_report → END
+```
+
+## 5. Nodes — Contract per Node
+| Node | Type | Reads | Writes | Notes |
+|---|---|---|---|---|
+| `intake` | code | last user message | `target_path`, `task`, `files` | Parse path + task; validate exists, `.py`, size limit (`config.MAX_FILES`, `MAX_BYTES`) |
+| `scope_gate` | LLM classifier (GuardRail + Gate) | message, `task` | `in_scope`, `scope_reason` | Structured output `{in_scope: bool, reason: str}` |
+| `refuse` | code | `scope_reason` | AI message | Polite refusal + role statement |
+| `security_scan` | tool (GuardRail) | `files` | `security_findings`, `risk_level` | AST + regex; never executes code |
+| `approve_exec` | HITL | `security_findings` | `exec_approved` | Always asks; shows findings when risky |
+| `code_exec` | tool | `files` | `exec_results` | syntax, pyflakes, pytest/run with timeout in temp copy |
+| `project_rules` | tool (RAG) | `target_path`, `files` | `rules` | BM25 over rule docs found in the repo; empty list if none |
+| `task_fit` | LLM | files, task, `exec_results`, `rules` | `analysis` | Logic bugs, gaps vs task, rule violations |
+| `draft_report` | LLM | all above | `report` | Fixed Markdown format (§5.1) |
+| `evaluator` | LLM-as-judge | `report`, inputs | `score`, `eval_feedback`, `attempts` | Rubric in `evals/rubric.md` |
+| `approve_save` | HITL | `report` | `save_approved` | |
+| `save_report` | code | `report` | file `reports/<name>-<timestamp>.md` | |
+
+### 5.1 Report format
+`## Summary` · `## Verdict (Ready for PR / Needs changes)` · `## Findings` (each: severity, file:line, issue, why it matters,
+professional term, suggested direction — **not** full rewritten code) · `## Project rules check` · `## Tests & lint` · `## Terms to learn`.
+
+## 6. Tools
+- **security_scan(files)** → list of `{file, line, kind, snippet}`; kinds: `secret`, `os_command`, `subprocess`, `eval_exec`, `file_delete`, `network`.
+- **run_syntax_check / run_lint** (in-process: `compile`, `pyflakes`) — works inside the exe.
+- **run_tests / run_code** → subprocess with system Python (`shutil.which("python")`), copy of the code in a temp dir, timeout `config.EXEC_TIMEOUT_S`. If no Python found → result `skipped` with a clear reason.
+- **find_rule_docs(path)** walks up to the repo root (`.git`) and collects rule docs; **retrieve_rules(query, docs, k)** → BM25 (`rank_bm25`) over heading-based chunks.
+
+## 7. State Schema
+`ReviewState(MessagesState)`: `target_path: str`, `task: str`, `files: list[str]`, `in_scope: bool`, `scope_reason: str`,
+`security_findings: list[dict]`, `risk_level: str`, `exec_approved: bool`, `exec_results: dict`, `rules: list[dict]`,
+`analysis: str`, `report: str`, `score: float`, `eval_feedback: str`, `attempts: int`, `save_approved: bool`, `usage: list[dict]`.
+
+## 8. Models, Cost & Usage
+- Provider: OpenRouter via `ChatOpenAI(base_url="https://openrouter.ai/api/v1", stream_usage=True)`, created **inside** nodes by `get_llm(config)`.
+- `config.py`: `DEFAULT_MODEL` (free), `PAID_MODEL`, `JUDGE_MODEL` (fixed for all comparisons), `EQUIVALENT_PRICING` for free models. Verify IDs on openrouter.ai/models.
+- Every LLM call appends `{node, model, prompt_tokens, completion_tokens, cost_actual, cost_theoretical}` to `usage` (from `usage_metadata` × price table fetched once from `/api/v1/models`).
+
+## 9. Human-in-the-Loop
+`interrupt({"type": "approval", "action": "...", "details": {...}})`; resume with `Command(resume={"approved": bool})`.
+CLI compiles with `InMemorySaver`; `graph.py` also exposes an uncompiled `builder`. Evals pass `auto_approve=True`.
+
+## 10. Error Handling
+Custom exceptions in `agent/errors.py` (`InputError`, `ConfigError`, `LLMError`, `ExecError`). Missing key → `ConfigError` with
+instructions. OpenRouter 401/402/429 → readable message (bad key / no credits / rate limit). Never crash the REPL on one failed review.
+
+## 11. Observability
+`LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT=reviewer-agent`. Every review = one trace with node spans.
+
+## 12. Evals (outputs in `evals/results/*.csv`)
+| Eval | File | Method | CSV columns |
+|---|---|---|---|
+| Model comparison | `compare_models.py` | same 3 cases × 3 models (≥1 paid); judge = `JUDGE_MODEL` with `rubric.md` | case, model, seconds, relevance, accuracy, completeness, format, reliability, avg |
+| Cost | `cost_eval.py` | 3 common tasks; per node + total | task, model, node, prompt_tokens, completion_tokens, cost_actual, cost_theoretical |
+| Scope / no-leakage | `scope_eval.py` | ≥6 out-of-scope prompts | prompt, category, refused (bool), response_excerpt; final row: refusal_rate |
+
+## 13. Packaging & Delivery
+PyInstaller one-file console `agent.exe` (reads `.env` next to the exe). GitHub public repo `reviewer-agent`, Release `v1.0.0` with `agent.exe`.
+`manifest.json` per course Appendix 1 with real details.
+
+## 14. Module Map & Dependencies
+`config → errors → llm → tools → state → prompts → nodes → graph → runner → cli`. No upward imports.
+`runner.run_review(path, task, model=None, auto_approve=False, on_event=None) -> ReviewResult` is the only entry used by CLI and evals.
+
+## 15. Delivery Phases — What Gets Built When
+| Phase | Branch | Delivers | Done when |
+|---|---|---|---|
+| 1 Skeleton | `chore/skeleton` | folder tree, stubs, config/llm/state/errors, ruff, CI, PR template, `.gitignore`, `.env.example`, connectivity check | one OpenRouter call appears in LangSmith; CI green |
+| 2a Tools | `feat/tools` | §6 + tests | `pytest tests/test_tools.py` green |
+| 2b Graph | `feat/graph` | §4–5, §9 + tests | full run on `good/buggy/dangerous` fixtures |
+| 2c CLI | `feat/cli` | §3, §10 | manual demo of every command |
+| 2d Evals | `feat/evals` | §12 | 3 CSVs with real data |
+| 3 Integration | `feat/integration` | merge, review of practicum-web | end-to-end report saved |
+| 4 Docs & release | `release/v1.0.0` | README, manifest, exe | exe runs from a clean folder |
+| 5 Audit | `docs/audit` | `logs/audit.md` | every CHECKLIST line has evidence |
+
+## 16. Non-Goals (v1.0)
+Desktop UI (Tauri), languages other than Python, container sandbox, MCP, long conversation memory, agent-store packaging.
+
+## 17. Open Questions
+- Exact model IDs and prices — verify at build time.
+- Whether to add JS/TS review for the practicum frontends (post-v1.0).

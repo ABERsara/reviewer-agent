@@ -1,0 +1,9 @@
+# תלויות ריצה (מותקנות ע"י הפלטפורמה ונארזות ב-exe). גרסאות נעוצות.
+# אומת מול Python 3.12.10, 08.12.2026.
+langgraph==1.2.25
+langchain-core==1.9.2
+langchain-openai==1.8.8
+langsmith==0.16.10
+python-dotenv==1.2.4
+pyflakes==4.1.0
+rank-bm25==0.2.2
