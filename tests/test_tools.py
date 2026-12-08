@@ -230,3 +230,33 @@ def test_retrieve_rules_empty_inputs():
 def test_retrieve_rules_zero_k(tmp_path):
     doc = _write_doc(tmp_path, "README.md", "# H\nsome text\n")
     assert tools.retrieve_rules("text", [doc], k=0) == []
+
+
+def test_retrieve_rules_bilingual_query_matches_hebrew_layer_rule(tmp_path):
+    # A bilingual query ("router service") must retrieve the Hebrew layer-separation
+    # rule — proving the tokenizer keeps Hebrew tokens, not only ASCII.
+    doc = _write_doc(
+        tmp_path,
+        "CONTRIBUTING.md",
+        "# כללי הפרדת שכבות\n"
+        "לוגיקה עסקית צריכה לשבת ב-service ולא ב-router.\n\n"
+        "# עיצוב\nשימוש ב-black לפורמט הקוד.\n",
+    )
+    results = tools.retrieve_rules("router service", [doc], k=2)
+    assert results
+    assert "service" in results[0]["text"]
+    assert "לוגיקה עסקית" in results[0]["text"]
+    assert "router" in results[0]["text"]
+
+
+def test_retrieve_rules_finds_hebrew_chunk_in_real_repo_doc():
+    # Index the repo's real CHECKLIST.md (Hebrew) and retrieve the Evals section
+    # with a bilingual query. Guards Hebrew tokenization end-to-end on a real file.
+    docs = tools.find_rule_docs(__file__)
+    checklist = [d for d in docs if Path(d).name == "CHECKLIST.md"]
+    assert checklist, "CHECKLIST.md should be discoverable in this repo"
+    results = tools.retrieve_rules("refusal rate אי זליגה שאלות מחוץ לתחום", checklist, k=3)
+    assert results
+    top = results[0]
+    assert "refusal" in top["text"].lower()
+    assert "זליגה" in top["text"]

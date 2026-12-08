@@ -319,7 +319,9 @@ def find_rule_docs(path: str) -> list[str]:
 
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
-_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+# Unicode word tokenizer: keeps Hebrew (and other non-ASCII) tokens so the BM25
+# index works on Hebrew rule docs, not only ASCII. ``\w`` is Unicode-aware on Py3.
+_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
 
 def _chunk_by_headings(doc: str, text: str) -> list[dict[str, str]]:

@@ -24,6 +24,8 @@
   `CONTRIBUTING.md`/`CHECKLIST.md`/`SPEC.md`/`README.md` מהשורש ומ-`docs/`. מחזיר נתיבים מוחלטים.
 - **`retrieve_rules(query, docs, k=5)`** — פיצול כל מסמך ל-chunks לפי כותרות Markdown,
   BM25 (`rank_bm25.BM25Okapi`) על ה-chunks, מחזיר top-k `[{doc, heading, text, score}]`.
+  המטוקנייזר הוא `re.compile(r"\w+", re.UNICODE)` — תומך בעברית (לא ASCII בלבד), כך
+  שקובצי כללים בעברית (CHECKLIST.md, וכללי הפרקטיקומים) מאונדקסים ונשלפים כראוי.
 
 ## קבצים
 - `agent/tools.py` — מימוש (שונה מהסטאב).
