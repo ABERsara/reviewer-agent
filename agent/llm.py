@@ -15,16 +15,17 @@ from typing import Any
 from agent import config
 
 
-def get_llm(runnable_config: dict[str, Any] | None = None):
+def get_llm(runnable_config: dict[str, Any] | None = None, model: str | None = None):
     """Build a ChatOpenAI client against OpenRouter. Called inside a node, not at import.
 
-    The model comes from config["configurable"]["model"], otherwise the default.
-    The API key is read from os.environ here only (never at module level).
+    The model comes from the explicit ``model`` override (used by the scope gate and
+    evaluator, which pin a stable model), else config["configurable"]["model"], else the
+    default. The API key is read from os.environ here only (never at module level).
     """
     from langchain_openai import ChatOpenAI
 
     cfg = runnable_config or {}
-    model = cfg.get("configurable", {}).get("model", config.DEFAULT_MODEL)
+    model = model or cfg.get("configurable", {}).get("model", config.DEFAULT_MODEL)
     return ChatOpenAI(
         model=model,
         api_key=os.environ["OPENROUTER_API_KEY"],

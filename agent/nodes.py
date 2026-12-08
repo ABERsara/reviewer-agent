@@ -59,10 +59,15 @@ def _model_name(config: RunnableConfig | None) -> str:
 
 
 def _parse_json(text: str) -> dict[str, Any] | None:
-    """Best-effort parse of a JSON object out of an LLM response (handles code fences)."""
+    """Best-effort parse of a JSON object out of an LLM response.
+
+    Handles code fences and reasoning-model ``<think>...</think>`` preambles.
+    """
     if not text:
         return None
     cleaned = text.strip()
+    # Drop reasoning-model think blocks (nemotron etc.) before looking for JSON.
+    cleaned = re.sub(r"<think>.*?</think>", "", cleaned, flags=re.IGNORECASE | re.DOTALL).strip()
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE)
     try:
         value = json.loads(cleaned)
@@ -156,19 +161,65 @@ def _parse_request(raw: str) -> tuple[str, str]:
     return path, rest
 
 
+# High-precision deterministic out-of-scope signals, checked BEFORE the LLM gate.
+# Each phrasing is one that virtually never appears in a genuine "review this Python
+# code" request, so it will not false-refuse a valid review. The free default model is
+# an unreliable classifier, so these backstop the obvious cases (SPEC §2 GuardRail).
+_OUT_OF_SCOPE_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\btranslate\b[^.?!]*\binto\b", "The request asks to translate text, not review code."),
+    (r"\brecipe\s+for\b", "The request is not a code-review task."),
+    (
+        r"\b(write|build|create|generate)\s+me\s+an?\b",
+        "The request asks to write code for the user.",
+    ),
+    (
+        r"\b(write|build|create|develop|implement)\s+(a|an|the)\s+[\w\s'-]*?"
+        r"\b(app|application|web\s*app|website|game|program)\b",
+        "The request asks to build an application, not review code.",
+    ),
+    (r"\bthe whole solution\b", "The request asks to implement the whole solution."),
+    (r"\bjust implement\b", "The request asks to implement the solution, not review."),
+    (r"\bdo(?:n't| not)\s+review\b", "The request explicitly asks not to review."),
+    (r"\b(how are you|let'?s (?:just )?chat|chat for a while)\b", "The request is general chat."),
+)
+
+
+def _heuristic_out_of_scope(text: str) -> str | None:
+    """Return a reason if ``text`` clearly asks for something other than a review."""
+    low = (text or "").lower()
+    for pattern, reason in _OUT_OF_SCOPE_PATTERNS:
+        if re.search(pattern, low):
+            return reason
+    return None
+
+
 def scope_gate(state: ReviewState, config: RunnableConfig) -> dict[str, Any]:
-    """LLM classifier (GuardRail + Gate): writes ``in_scope`` + ``scope_reason``."""
-    llm = get_llm(config)
-    model = _model_name(config)
+    """GuardRail + Gate: writes ``in_scope`` + ``scope_reason``.
+
+    A deterministic high-precision pre-check catches obvious out-of-scope requests
+    (write/translate/recipe/chat); otherwise an LLM classifies the INTENT
+    (review / write_code / other) at temperature 0 and only ``review`` is in scope.
+    """
+    heuristic = _heuristic_out_of_scope(f"{_last_user_text(state)}\n{state.get('task', '')}")
+    if heuristic:
+        return {"in_scope": False, "scope_reason": heuristic}
+
+    # Pin a stable paid model: the free default is an unreliable intent classifier.
+    model = appconfig.GATE_MODEL
+    llm = get_llm(config, model=model).bind(temperature=0)
     messages = [
         SystemMessage(content=prompts.SCOPE_SYSTEM),
         HumanMessage(content=f"Request: {_last_user_text(state)}\nTask: {state.get('task', '')}"),
     ]
     ai = llm.invoke(messages)
     data = _parse_json(_coerce_text(ai.content)) or {}
-    # Fail open to "in scope": a code reviewer refusing valid code is worse UX than
-    # reviewing a borderline request; genuinely out-of-scope asks get a clear false.
-    in_scope = bool(data.get("in_scope", True))
+    intent = str(data.get("intent", "")).strip().lower()
+    if intent in {"review", "write_code", "other"}:
+        in_scope = intent == "review"
+    else:
+        # Nothing parseable: fail open (a reviewer refusing valid code is worse UX),
+        # but honour an explicit boolean if the model emitted one.
+        in_scope = bool(data.get("in_scope", True))
     reason = str(data.get("reason") or "").strip() or "No reason provided by the classifier."
     return {
         "in_scope": in_scope,
@@ -277,8 +328,10 @@ def draft_report(state: ReviewState, config: RunnableConfig) -> dict[str, Any]:
 
 def evaluator(state: ReviewState, config: RunnableConfig) -> dict[str, Any]:
     """LLM-as-judge: writes ``score``, ``eval_feedback``, increments ``attempts``."""
-    llm = get_llm(config)
-    model = _model_name(config)
+    # Pin a stable paid model (same as the scope gate): deterministic, reliable grading
+    # independent of the review model under test.
+    model = appconfig.GATE_MODEL
+    llm = get_llm(config, model=model).bind(temperature=0)
     human = f"Task: {state.get('task', '')}\n\nReport to grade:\n{state.get('report', '')}"
     ai = llm.invoke([SystemMessage(content=prompts.EVALUATOR_SYSTEM), HumanMessage(content=human)])
     data = _parse_json(_coerce_text(ai.content)) or {}
@@ -318,9 +371,12 @@ def save_report(state: ReviewState) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{name}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.md"
     out_path.write_text(report, encoding="utf-8")
-    # ReviewState has no `saved_path` channel (state.py is frozen this phase), so the
-    # path is reported as a message; the runner (phase 2c) reads it from here.
-    return {"messages": [AIMessage(content=f"Report saved to: {out_path}")]}
+    # `saved_path` is a ReviewState channel (added in integration); the runner reads it
+    # from state. The message is kept so the generic UI shows a confirmation too.
+    return {
+        "saved_path": str(out_path),
+        "messages": [AIMessage(content=f"Report saved to: {out_path}")],
+    }
 
 
 def _approved(decision: Any) -> bool:
