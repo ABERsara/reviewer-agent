@@ -15,7 +15,8 @@
     "extensions": ["code-exec", "project-rules-rag"],
     "hitl": true,
     "accepts_files": [".py"],
-    "writes_files": false,
+    "writes_files": true,
+    "writes_files_note": "saves the review report to reports/<name>-<timestamp>.md after HITL approval",
     "network": "OpenRouter LLM API only"
   },
   "runtime": {
