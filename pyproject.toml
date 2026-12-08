@@ -1,0 +1,20 @@
+[project]
+name = "reviewer-agent"
+version = "1.0.0"
+description = "CLI Python code-reviewer agent (LangGraph + OpenRouter)."
+requires-python = ">=3.11,<3.13"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# Fixtures intentionally contain lint issues and dangerous patterns (test data).
+extend-exclude = ["tests/fixtures"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "llm: tests that call a real LLM over the network (skipped in CI via -m 'not llm')",
+]

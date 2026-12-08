@@ -1,4 +1,5 @@
-# תלויות פיתוח בלבד (טסטים ואריזה). לא נדרשות לריצת האייג'נט בפלטפורמה.
+# Dev-only dependencies (tests and tooling). Not needed to run the agent on the platform.
 -r requirements.txt
 pytest==9.2.0
-# pyinstaller יתווסף בשלב 5 (אריזת agent.exe)
+ruff==0.17.6
+# pyinstaller is added in phase 5 (packaging agent.exe)
