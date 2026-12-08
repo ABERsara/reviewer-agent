@@ -40,8 +40,13 @@ def _route_exec(state: ReviewState) -> str:
 
 
 def _route_eval(state: ReviewState) -> str:
-    """evaluator -> one bounded rewrite (draft_report) or continue (approve_save)."""
-    if state.get("score", 5.0) < config.EVAL_MIN_SCORE and state.get("attempts", 0) < 1:
+    """evaluator -> one bounded rewrite (draft_report) or continue (approve_save).
+
+    ``evaluator`` increments ``attempts``, so after the first grade ``attempts == 1``
+    (allow one rewrite) and after the rewrite's grade ``attempts == 2`` (stop). Hence
+    ``< 2`` gives exactly one bounded rewrite.
+    """
+    if state.get("score", 5.0) < config.EVAL_MIN_SCORE and state.get("attempts", 0) < 2:
         return "draft_report"
     return "approve_save"
 

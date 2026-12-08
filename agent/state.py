@@ -32,6 +32,7 @@ class ReviewState(MessagesState, total=False):
     eval_feedback: str
     attempts: int
     save_approved: bool
+    saved_path: str
     usage: list[dict[str, Any]]
 
 
