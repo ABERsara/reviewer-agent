@@ -1,53 +1,391 @@
 """Code-Exec, security scan and project-rules RAG tools (SPEC §6).
 
-Pure functions: no LLM calls, no prints, no network of their own. Bodies are
-implemented in phase 2a (``feat/tools``); the signatures here are the contract.
+Pure functions: no LLM calls, no prints, no network of their own. ``run_tests`` and
+``run_code`` do spawn a subprocess to execute the *reviewed* code — that is the whole
+point of Code-Exec — but only after the graph's security scan + HITL approval, and
+always on a throwaway copy with a timeout. The tools here never reach the network.
 """
 
 from __future__ import annotations
 
+import ast
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 from typing import Any
 
-_PHASE = "phase 2a (feat/tools)"
+from rank_bm25 import BM25Okapi
+
+# ── Security scan: classification tables ──────────────────────────────
+# Dotted call names mapped to a finding kind. Bare builtins (eval/exec) have no dot.
+_OS_COMMAND_CALLS = {"os.system", "os.popen"}
+_EVAL_EXEC_CALLS = {"eval", "exec"}
+_FILE_DELETE_CALLS = {"shutil.rmtree", "os.remove", "os.unlink"}
+# Root module of a call that reaches the network. ``urllib.request.urlopen`` -> "urllib".
+_NETWORK_ROOTS = {
+    "urllib",
+    "urllib2",
+    "requests",
+    "socket",
+    "http",
+    "httplib",
+    "httpx",
+    "aiohttp",
+}
+# Substrings that mark a variable name as holding a credential.
+_SECRET_NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "APIKEY")
+# Provider-specific credential shapes, matched on the raw text line by line.
+_SECRET_PATTERNS = [
+    re.compile(r"sk-or-[A-Za-z0-9\-_]{6,}"),  # OpenRouter
+    re.compile(r"lsv2_[A-Za-z0-9_]{6,}"),  # LangSmith
+    re.compile(r"ghp_[A-Za-z0-9]{20,}"),  # GitHub personal token
+    re.compile(r"sk-[A-Za-z0-9]{20,}"),  # OpenAI-style
+    re.compile(r"AKIA[0-9A-Z]{16}"),  # AWS access key id
+]
+
+
+def _read_text(path: str) -> str:
+    """Read a text file as UTF-8, replacing undecodable bytes (never raises on content)."""
+    return Path(path).read_text(encoding="utf-8", errors="replace")
+
+
+def _dotted_name(node: ast.AST) -> str:
+    """Return the dotted name of a call target (``os.system``, ``eval``), else ``""``."""
+    parts: list[str] = []
+    current: ast.AST | None = node
+    while isinstance(current, ast.Attribute):
+        parts.append(current.attr)
+        current = current.value
+    if isinstance(current, ast.Name):
+        parts.append(current.id)
+        return ".".join(reversed(parts))
+    return ""
+
+
+def _classify_call(dotted: str) -> str | None:
+    """Map a dotted call name to a security-finding kind, or ``None`` if benign."""
+    if not dotted:
+        return None
+    root = dotted.split(".")[0]
+    if dotted in _OS_COMMAND_CALLS:
+        return "os_command"
+    if root == "subprocess":
+        return "subprocess"
+    if dotted in _EVAL_EXEC_CALLS:
+        return "eval_exec"
+    if dotted in _FILE_DELETE_CALLS:
+        return "file_delete"
+    if root in _NETWORK_ROOTS:
+        return "network"
+    return None
+
+
+def _is_secret_name(name: str) -> bool:
+    """True if a variable name looks like it holds a credential."""
+    upper = name.upper()
+    return any(part in upper for part in _SECRET_NAME_PARTS)
+
+
+def _secret_assignment_targets(stmt: ast.AST) -> list[str]:
+    """Return credential-looking target names of a string assignment, else empty.
+
+    Covers ``KEY = "..."`` (Assign) and ``KEY: str = "..."`` (AnnAssign).
+    """
+    if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Constant):
+        if isinstance(stmt.value.value, str):
+            names = [t.id for t in stmt.targets if isinstance(t, ast.Name)]
+            return [n for n in names if _is_secret_name(n)]
+    if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.value, ast.Constant):
+        if isinstance(stmt.value.value, str) and isinstance(stmt.target, ast.Name):
+            if _is_secret_name(stmt.target.id):
+                return [stmt.target.id]
+    return []
 
 
 def security_scan(files: list[str]) -> list[dict[str, Any]]:
     """Static AST + regex scan. Returns findings ``{file, line, kind, snippet}``.
 
     kinds: ``secret``, ``os_command``, ``subprocess``, ``eval_exec``, ``file_delete``,
-    ``network``. Never executes the code.
+    ``network``. Never executes the code; a file that fails to parse is still
+    regex-scanned for credential shapes.
     """
-    raise NotImplementedError(_PHASE)
+    findings: list[dict[str, Any]] = []
+    seen: set[tuple[str, int, str]] = set()
+
+    def _add(file: str, line: int, kind: str, lines: list[str]) -> None:
+        key = (file, line, kind)
+        if key in seen:
+            return
+        seen.add(key)
+        snippet = lines[line - 1].strip() if 1 <= line <= len(lines) else ""
+        findings.append({"file": file, "line": line, "kind": kind, "snippet": snippet})
+
+    for file in files:
+        try:
+            source = _read_text(file)
+        except OSError:
+            continue
+        lines = source.splitlines()
+
+        # Regex pass: provider credential shapes, line by line. Works even if the
+        # file does not parse as Python.
+        for idx, text in enumerate(lines, start=1):
+            if any(pattern.search(text) for pattern in _SECRET_PATTERNS):
+                _add(file, idx, "secret", lines)
+
+        # AST pass: calls and credential-looking assignments.
+        try:
+            tree = ast.parse(source, filename=file)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                kind = _classify_call(_dotted_name(node.func))
+                if kind is not None:
+                    _add(file, node.lineno, kind, lines)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                if _secret_assignment_targets(node):
+                    _add(file, node.lineno, "secret", lines)
+
+    findings.sort(key=lambda f: (f["file"], f["line"], f["kind"]))
+    return findings
 
 
 def run_syntax_check(file: str) -> dict[str, Any]:
     """In-process ``compile()`` syntax check (works inside the exe)."""
-    raise NotImplementedError(_PHASE)
+    source = _read_text(file)
+    try:
+        compile(source, file, "exec")
+    except SyntaxError as exc:
+        where = f"{exc.filename}:{exc.lineno}" if exc.lineno else exc.filename
+        return {"ok": False, "errors": [f"{where}: {exc.msg}"]}
+    return {"ok": True, "errors": []}
+
+
+class _CollectingReporter:
+    """pyflakes reporter that collects messages instead of printing them."""
+
+    def __init__(self) -> None:
+        self.warnings: list[str] = []
+        self.errors: list[str] = []
+
+    def unexpectedError(self, filename: str, msg: str) -> None:  # noqa: N802 (pyflakes API)
+        self.errors.append(f"{filename}: {msg}")
+
+    def syntaxError(  # noqa: N802 (pyflakes API)
+        self, filename: str, msg: str, lineno: int, offset: int | None, text: str | None
+    ) -> None:
+        self.errors.append(f"{filename}:{lineno}: syntax error: {msg}")
+
+    def flake(self, message: Any) -> None:
+        self.warnings.append(str(message))
 
 
 def run_lint(file: str) -> dict[str, Any]:
-    """In-process lint via ``pyflakes`` (works inside the exe)."""
-    raise NotImplementedError(_PHASE)
+    """In-process lint via ``pyflakes`` (works inside the exe).
+
+    Returns ``{ok, warnings}``; ``ok`` is True only when pyflakes reports nothing.
+    """
+    import pyflakes.api  # local import so module import stays side-effect free
+
+    source = _read_text(file)
+    reporter = _CollectingReporter()
+    pyflakes.api.check(source, file, reporter=reporter)
+    warnings = reporter.warnings + reporter.errors
+    return {"ok": not warnings, "warnings": warnings}
+
+
+def _resolve_system_python() -> str | None:
+    """Resolve an interpreter to run reviewed code with, or ``None`` if unavailable.
+
+    SPEC §6 says ``shutil.which("python")``; CI is Linux where only ``python3`` exists,
+    so we also try ``python3`` and finally ``sys.executable``. In a frozen exe
+    ``sys.executable`` is the exe itself (not an interpreter), so it is not used there.
+    """
+    found = shutil.which("python") or shutil.which("python3")
+    if found:
+        return found
+    if getattr(sys, "frozen", False):
+        return None
+    return sys.executable or None
+
+
+def _copy_target(target_path: str, dest_dir: str) -> str:
+    """Copy a file or directory into ``dest_dir`` and return the copied path."""
+    src = Path(target_path)
+    if src.is_dir():
+        copied = Path(dest_dir) / src.name
+        shutil.copytree(src, copied)
+        return str(copied)
+    copied = Path(dest_dir) / src.name
+    shutil.copy2(src, copied)
+    return str(copied)
+
+
+def _run_in_subprocess(args: list[str], cwd: str, timeout: int) -> dict[str, Any]:
+    """Run ``args`` with a timeout, returning a normalized result dict."""
+    try:
+        proc = subprocess.run(
+            args,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        return {
+            "status": "timeout",
+            "stdout": exc.stdout or "",
+            "stderr": exc.stderr or "",
+            "returncode": None,
+        }
+    return {
+        "status": "ok" if proc.returncode == 0 else "failed",
+        "stdout": proc.stdout,
+        "stderr": proc.stderr,
+        "returncode": proc.returncode,
+    }
 
 
 def run_tests(target_path: str, timeout: int) -> dict[str, Any]:
     """Run pytest in a temp copy with the system Python and a timeout.
 
-    If no Python is found, returns a ``skipped`` result with a clear reason.
+    ``timeout`` is in seconds; callers pass ``config.EXEC_TIMEOUT_S`` (SPEC §6). If no
+    interpreter is found, returns a ``skipped`` result with a clear reason.
     """
-    raise NotImplementedError(_PHASE)
+    python = _resolve_system_python()
+    if python is None:
+        return {"status": "skipped", "reason": "לא נמצא מפרש Python להרצת הטסטים"}
+    with tempfile.TemporaryDirectory() as tmp:
+        copied = _copy_target(target_path, tmp)
+        return _run_in_subprocess([python, "-m", "pytest", "-q", copied], cwd=tmp, timeout=timeout)
 
 
 def run_code(target_path: str, timeout: int) -> dict[str, Any]:
-    """Run the reviewed module in a temp copy with the system Python and a timeout."""
-    raise NotImplementedError(_PHASE)
+    """Run the reviewed module in a temp copy with the system Python and a timeout.
+
+    ``timeout`` is in seconds; callers pass ``config.EXEC_TIMEOUT_S`` (SPEC §6). A
+    directory target has no single entry point, so it is skipped with a reason. If no
+    interpreter is found, returns a ``skipped`` result with a clear reason.
+    """
+    python = _resolve_system_python()
+    if python is None:
+        return {"status": "skipped", "reason": "לא נמצא מפרש Python להרצת הקוד"}
+    if Path(target_path).is_dir():
+        return {"status": "skipped", "reason": "נתיב הוא תיקייה — אין מודול כניסה יחיד להרצה"}
+    with tempfile.TemporaryDirectory() as tmp:
+        copied = _copy_target(target_path, tmp)
+        return _run_in_subprocess([python, copied], cwd=tmp, timeout=timeout)
+
+
+# ── Project-rules RAG ─────────────────────────────────────────────────
+_RULE_DOC_NAMES = ("CONTRIBUTING.md", "CHECKLIST.md", "SPEC.md", "README.md")
+
+
+def _find_repo_root(start: Path) -> Path | None:
+    """Walk up from ``start`` (inclusive) to the first directory containing ``.git``."""
+    for directory in (start, *start.parents):
+        if (directory / ".git").exists():
+            return directory
+    return None
 
 
 def find_rule_docs(path: str) -> list[str]:
-    """Walk up to the repo root (``.git``) and collect rule docs (CONTRIBUTING/CHECKLIST/...)."""
-    raise NotImplementedError(_PHASE)
+    """Walk up to the repo root (``.git``) and collect rule docs (CONTRIBUTING/CHECKLIST/...).
+
+    Searches the repo root and its ``docs/`` subdirectory. If no repo root is found,
+    falls back to the starting directory. Returns absolute paths; empty if none exist.
+    """
+    start = Path(path).resolve()
+    start_dir = start if start.is_dir() else start.parent
+    root = _find_repo_root(start_dir) or start_dir
+    search_dirs = [root, root / "docs"]
+
+    found: list[str] = []
+    seen: set[str] = set()
+    for directory in search_dirs:
+        for name in _RULE_DOC_NAMES:
+            candidate = directory / name
+            if candidate.is_file():
+                resolved = str(candidate.resolve())
+                if resolved not in seen:
+                    seen.add(resolved)
+                    found.append(resolved)
+    return found
+
+
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _chunk_by_headings(doc: str, text: str) -> list[dict[str, str]]:
+    """Split Markdown ``text`` into chunks at each heading line.
+
+    Each chunk keeps the heading that opened it plus the lines until the next heading.
+    Content before the first heading becomes a chunk with an empty heading.
+    """
+    chunks: list[dict[str, str]] = []
+    heading = ""
+    buffer: list[str] = []
+
+    def _flush() -> None:
+        body = "\n".join(buffer).strip()
+        if heading or body:
+            chunks.append({"doc": doc, "heading": heading, "text": body})
+
+    for line in text.splitlines():
+        match = _HEADING_RE.match(line)
+        if match:
+            _flush()
+            heading = match.group(2).strip()
+            buffer = [line]
+        else:
+            buffer.append(line)
+    _flush()
+    return chunks
+
+
+def _tokenize(text: str) -> list[str]:
+    """Lowercase alphanumeric tokenizer for BM25."""
+    return [t.lower() for t in _TOKEN_RE.findall(text)]
 
 
 def retrieve_rules(query: str, docs: list[str], k: int = 5) -> list[dict[str, Any]]:
-    """BM25 (``rank_bm25``) over heading-based chunks of the rule docs."""
-    raise NotImplementedError(_PHASE)
+    """BM25 (``rank_bm25``) over heading-based chunks of the rule docs.
+
+    Returns up to ``k`` items ``{doc, heading, text, score}`` ranked by relevance.
+    """
+    if k <= 0 or not docs:
+        return []
+
+    chunks: list[dict[str, str]] = []
+    for doc in docs:
+        try:
+            content = _read_text(doc)
+        except OSError:
+            continue
+        chunks.extend(_chunk_by_headings(doc, content))
+
+    if not chunks:
+        return []
+
+    corpus = [_tokenize(f"{c['heading']} {c['text']}") for c in chunks]
+    bm25 = BM25Okapi(corpus)
+    scores = bm25.get_scores(_tokenize(query))
+
+    ranked = sorted(zip(scores, chunks), key=lambda pair: pair[0], reverse=True)
+    results: list[dict[str, Any]] = []
+    for score, chunk in ranked[:k]:
+        results.append(
+            {
+                "doc": chunk["doc"],
+                "heading": chunk["heading"],
+                "text": chunk["text"],
+                "score": float(score),
+            }
+        )
+    return results
