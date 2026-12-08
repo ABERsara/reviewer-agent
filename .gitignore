@@ -13,6 +13,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
 
 # Build & distribution artifacts
 build/
@@ -21,6 +22,11 @@ dist/
 
 # Runtime output
 reports/
+*.log
+
+# Editors
+.vscode/
+.idea/
 
 # OS
 .DS_Store
