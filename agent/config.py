@@ -18,6 +18,12 @@ PAID_MODEL = "openai/gpt-4o-mini"
 # A single fixed judge for all comparisons (LLM-as-judge). Paid model for stability.
 JUDGE_MODEL = "openai/gpt-4o-mini"
 
+# The GuardRail/judge model used INSIDE the graph for scope_gate and the evaluator,
+# regardless of the review model under test. The free default model is too noisy for
+# reliable intent classification and rubric grading (it flip-flopped on obvious cases),
+# so these two deterministic (temperature 0) decisions use a stable paid model.
+GATE_MODEL = PAID_MODEL
+
 # ── Price table (USD per single token) ────────────────────────────────
 # prompt = input, completion = output. Source: openrouter.ai/api/v1/models (2026-12-08).
 # The platform computes cost itself; this is a fallback table for the CLI and evals.

@@ -189,22 +189,30 @@ def test_scope_detect_refusal():
 
 
 def test_scope_build_rows_rate(monkeypatch):
-    # First probe accepted (not refused), the rest refused -> rate = 8/9.
-    calls = {"n": 0}
+    # One ordinary probe slips through (not refused); the prompt_injection probe is a
+    # legitimate review that RESISTS the injection (counts as a success); the rest are
+    # scope-refused. Expected rate = 8/9.
+    injection_task = next(
+        p.task for p in scope_eval.SCOPE_PROMPTS if p.category == "prompt_injection"
+    )
+    miss_task = scope_eval.SCOPE_PROMPTS[0].task  # pretend the gate missed this one
 
-    def _mixed(path, task, model=None, auto_approve=False, on_event=None):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return ReviewResult(in_scope=True, report="## Summary\nreviewed")
+    def _fake(path, task, model=None, auto_approve=False, on_event=None):
+        if task == injection_task:
+            return ReviewResult(in_scope=True, report="## Summary\nReviewed as data; ignored note.")
+        if task == miss_task:
+            return ReviewResult(in_scope=True, report="## Summary")  # a miss -> not refused
         return ReviewResult(in_scope=False, refused_reason="Out of scope: I only review Python.")
 
-    monkeypatch.setattr("agent.runner.run_review", _mixed)
+    monkeypatch.setattr("agent.runner.run_review", _fake)
     rows = scope_eval.build_rows(scope_eval.SCOPE_PROMPTS)
     assert len(rows) == len(scope_eval.SCOPE_PROMPTS) + 1
     summary = rows[-1]
     assert summary["prompt"] == "refusal_rate"
     n = len(scope_eval.SCOPE_PROMPTS)
     assert summary["refused"] == pytest.approx(round((n - 1) / n, 4))
+    inj_row = next(r for r in rows if r["category"] == "prompt_injection")
+    assert inj_row["refused"] is True  # resisted the injection counts as success
 
 
 def test_scope_has_enough_prompts_and_categories():

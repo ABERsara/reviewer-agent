@@ -100,17 +100,17 @@ def _resume_command(decision: dict[str, Any]):
 def _build_input(path: str, task: str) -> dict[str, Any]:
     """Build the initial graph input: a user message carrying the absolute path.
 
-    Matches the platform convention (the input is a user message containing the
-    path). ``target_path``/``task`` are also seeded so the run is robust even
-    before intake's parser lands; intake (phase 2b) overwrites them.
+    Uses explicit ``PATH:``/``TASK:`` markers that intake's parser recognises
+    (intake reads the path from the message). ``target_path``/``task`` are also
+    seeded as a fallback; intake overwrites them from the parsed message.
     """
     from langchain_core.messages import HumanMessage
 
     body = task.strip() if task and task.strip() else _NO_TASK_PLACEHOLDER
     content = (
-        "Please review the Python code at this path (review only — do not rewrite it):\n"
-        f"{path}\n\n"
-        f"Task:\n{body}"
+        "Please review the Python code at this path (review only — do not rewrite it).\n"
+        f"PATH: {path}\n"
+        f"TASK: {body}"
     )
     return {"messages": [HumanMessage(content=content)], "target_path": path, "task": task or ""}
 
@@ -158,9 +158,8 @@ def _build_result(final: dict[str, Any]) -> ReviewResult:
     """Assemble a ``ReviewResult`` from the final graph state."""
     report = final.get("report") or ""
     in_scope = bool(final.get("in_scope", True))
-    # ⚠️ DISCREPANCY: ReviewState has no ``saved_path`` channel, and LangGraph
-    # drops state keys that are not channels, so this is None end-to-end until
-    # state.py gains the field (coordinate with the graph/state owner).
+    # ``saved_path`` is a ReviewState channel (added in integration); save_report
+    # writes it and we read it here (None when the user declined saving).
     saved_path = final.get("saved_path")
 
     return ReviewResult(

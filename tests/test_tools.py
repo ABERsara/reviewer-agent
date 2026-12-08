@@ -88,7 +88,7 @@ def test_lint_clean_on_good():
 @pytest.fixture
 def real_python(monkeypatch):
     """Force the tool to use this test session's interpreter (deterministic)."""
-    monkeypatch.setattr(tools, "_resolve_system_python", lambda: sys.executable)
+    monkeypatch.setattr(tools, "_resolve_system_python", lambda: [sys.executable])
 
 
 @pytest.fixture
@@ -147,9 +147,13 @@ def test_run_tests_skipped_without_python(no_python):
     assert result["reason"]
 
 
-def test_resolver_returns_path_or_none():
-    # On the test machine an interpreter exists (sys.executable at least).
-    assert tools._resolve_system_python()
+def test_resolver_returns_argv_without_store_alias():
+    # On the test machine an interpreter exists; not frozen -> prefer sys.executable.
+    resolved = tools._resolve_system_python()
+    assert isinstance(resolved, list) and resolved
+    assert all("WindowsApps" not in part for part in resolved)  # never the Store stub
+    # When not frozen the current interpreter is used, so run_code actually runs.
+    assert resolved[0] == sys.executable
 
 
 # ── find_rule_docs ────────────────────────────────────────────────────

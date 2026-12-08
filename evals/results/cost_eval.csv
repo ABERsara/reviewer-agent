@@ -1,0 +1,16 @@
+task,model,node,prompt_tokens,completion_tokens,cost_actual,cost_theoretical
+off_by_one,openai/gpt-4o-mini,scope_gate,481,26,8.774999999999999e-05,8.774999999999999e-05
+off_by_one,nvidia/nemotron-3.5-super-vl:free,task_fit,1835,2216,0.0,0.0016048500000000001
+off_by_one,nvidia/nemotron-3.5-super-vl:free,draft_report,2067,4682,0.0,0.00311925
+off_by_one,openai/gpt-4o-mini,evaluator,1308,36,0.0002178,0.0002178
+off_by_one,nvidia/nemotron-3.5-super-vl:free,TOTAL,5691,6960,0.00030555,0.00502965
+sql_injection,openai/gpt-4o-mini,scope_gate,485,22,8.594999999999999e-05,8.594999999999999e-05
+sql_injection,nvidia/nemotron-3.5-super-vl:free,task_fit,1890,2227,0.0,0.0016197
+sql_injection,nvidia/nemotron-3.5-super-vl:free,draft_report,2181,3428,0.0,0.00238395
+sql_injection,openai/gpt-4o-mini,evaluator,1253,49,0.00021735,0.00021735
+sql_injection,nvidia/nemotron-3.5-super-vl:free,TOTAL,5809,5726,0.0003033,0.00430695
+bare_except,openai/gpt-4o-mini,scope_gate,480,27,8.82e-05,8.82e-05
+bare_except,nvidia/nemotron-3.5-super-vl:free,task_fit,1673,1916,0.0,0.00140055
+bare_except,nvidia/nemotron-3.5-super-vl:free,draft_report,1913,4256,0.0,0.00284055
+bare_except,openai/gpt-4o-mini,evaluator,1525,37,0.00025095,0.00025095
+bare_except,nvidia/nemotron-3.5-super-vl:free,TOTAL,5591,6236,0.00033915,0.00458025

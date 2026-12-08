@@ -198,19 +198,30 @@ def run_lint(file: str) -> dict[str, Any]:
     return {"ok": not warnings, "warnings": warnings}
 
 
-def _resolve_system_python() -> str | None:
-    """Resolve an interpreter to run reviewed code with, or ``None`` if unavailable.
+def _is_store_alias(path: str) -> bool:
+    """True for the Windows Store ``python`` alias stub, which cannot actually run code."""
+    return "WindowsApps" in path
 
-    SPEC §6 says ``shutil.which("python")``; CI is Linux where only ``python3`` exists,
-    so we also try ``python3`` and finally ``sys.executable``. In a frozen exe
-    ``sys.executable`` is the exe itself (not an interpreter), so it is not used there.
+
+def _resolve_system_python() -> list[str] | None:
+    """Resolve an interpreter command (argv prefix) to run reviewed code with.
+
+    SPEC §6 says ``shutil.which("python")``, but that returns the Windows Store alias
+    stub on this setup (it does not run code). So: when NOT frozen use the current
+    interpreter (e.g. the venv) first; in a frozen exe ``sys.executable`` is the exe
+    itself, so fall back to the ``py -3`` launcher, then ``python``/``python3`` on PATH.
+    Windows Store alias paths are skipped throughout. Returns ``None`` if none found.
     """
-    found = shutil.which("python") or shutil.which("python3")
-    if found:
-        return found
-    if getattr(sys, "frozen", False):
-        return None
-    return sys.executable or None
+    if not getattr(sys, "frozen", False) and sys.executable and not _is_store_alias(sys.executable):
+        return [sys.executable]
+    launcher = shutil.which("py")
+    if launcher and not _is_store_alias(launcher):
+        return [launcher, "-3"]
+    for name in ("python", "python3"):
+        found = shutil.which(name)
+        if found and not _is_store_alias(found):
+            return [found]
+    return None
 
 
 def _copy_target(target_path: str, dest_dir: str) -> str:
@@ -262,7 +273,7 @@ def run_tests(target_path: str, timeout: int) -> dict[str, Any]:
         return {"status": "skipped", "reason": "לא נמצא מפרש Python להרצת הטסטים"}
     with tempfile.TemporaryDirectory() as tmp:
         copied = _copy_target(target_path, tmp)
-        return _run_in_subprocess([python, "-m", "pytest", "-q", copied], cwd=tmp, timeout=timeout)
+        return _run_in_subprocess([*python, "-m", "pytest", "-q", copied], cwd=tmp, timeout=timeout)
 
 
 def run_code(target_path: str, timeout: int) -> dict[str, Any]:
@@ -279,7 +290,7 @@ def run_code(target_path: str, timeout: int) -> dict[str, Any]:
         return {"status": "skipped", "reason": "נתיב הוא תיקייה — אין מודול כניסה יחיד להרצה"}
     with tempfile.TemporaryDirectory() as tmp:
         copied = _copy_target(target_path, tmp)
-        return _run_in_subprocess([python, copied], cwd=tmp, timeout=timeout)
+        return _run_in_subprocess([*python, copied], cwd=tmp, timeout=timeout)
 
 
 # ── Project-rules RAG ─────────────────────────────────────────────────
