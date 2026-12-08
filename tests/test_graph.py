@@ -55,8 +55,9 @@ class _FakeReviewerChat(GenericFakeChatModel):
             elif role == "human":
                 human = str(message.content)
 
-        if "in_scope" in system:
-            content = json.dumps({"in_scope": self.in_scope, "reason": "classified for test"})
+        if "scope gate" in system.lower():
+            intent = "review" if self.in_scope else "other"
+            content = json.dumps({"intent": intent, "reason": "classified for test"})
         elif "rubric" in system:
             content = json.dumps({"score": self.score, "feedback": "add more detail"})
         elif "## Verdict" in system:
@@ -89,7 +90,7 @@ def _patch_llm(
     monkeypatch: pytest.MonkeyPatch, *, in_scope: bool = True, score: float = 4.5
 ) -> None:
     fake = _FakeReviewerChat(messages=iter([]), in_scope=in_scope, score=score)
-    monkeypatch.setattr(nodes, "get_llm", lambda config=None: fake)
+    monkeypatch.setattr(nodes, "get_llm", lambda config=None, model=None: fake)
 
 
 def _compiled():
