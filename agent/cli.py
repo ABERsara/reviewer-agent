@@ -50,9 +50,22 @@ HELP_TEXT = """פקודות זמינות:
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point for ``python -m agent.cli`` and for the packaged exe."""
+    # The UI is Hebrew; force UTF-8 on the console streams so a cp1252 Windows
+    # console (the default, especially when piped or inside the packaged exe) does
+    # not crash on non-ASCII output or misread a non-ASCII path on stdin.
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
     argv = list(sys.argv[1:] if argv is None else argv)
     debug = "--debug" in argv
     load_dotenv()
+    # When packaged (PyInstaller --onefile), also read a .env placed NEXT TO the exe,
+    # regardless of the current working directory. sys.frozen is set only in the exe.
+    if getattr(sys, "frozen", False):
+        load_dotenv(Path(sys.executable).with_name(".env"))
     print(BANNER)
     if not os.environ.get("OPENROUTER_API_KEY"):
         print(MISSING_KEY_MSG)

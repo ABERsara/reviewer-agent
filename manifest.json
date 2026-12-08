@@ -1,0 +1,38 @@
+{
+  "manifest_version": 1,
+  "name": "reviewer-agent",
+  "display_name": "Python Code Reviewer Agent",
+  "version": "1.0.0",
+  "description": "A CLI agent that reviews Python code: it runs a static security scan, syntax/lint/test execution (with human approval), checks the code against the task and the project's own rule docs (RAG), and returns a scored Markdown report with the professional terms a junior developer should learn. It reviews only — it never writes the solution for the user.",
+  "creator_name": "Sara Aber",
+  "contact": "<<FILL ME: contact email>>",
+  "download_url": "<<FILL AFTER RELEASE: https://github.com/ABERsara/reviewer-agent/releases/download/v1.0.0/agent.exe>>",
+  "source_url": "https://github.com/ABERsara/reviewer-agent",
+  "license": "MIT",
+  "ui_language": "he",
+  "tags": ["code-review", "python", "langgraph", "cli", "education", "static-analysis", "rag"],
+  "capabilities": {
+    "extensions": ["code-exec", "project-rules-rag"],
+    "hitl": true,
+    "accepts_files": [".py"],
+    "writes_files": false,
+    "network": "OpenRouter LLM API only"
+  },
+  "runtime": {
+    "manifest_version": 1,
+    "graph_id": "reviewer-agent",
+    "graph_entry": "agent/graph.py:graph",
+    "python": ">=3.11,<3.13",
+    "source_url": "https://github.com/ABERsara/reviewer-agent",
+    "input_schema": "messages",
+    "default_model": "nvidia/nemotron-3.5-super-vl:free",
+    "accepts_files": [".py"],
+    "hitl": true,
+    "env_optional": [
+      "OPENROUTER_API_KEY",
+      "LANGSMITH_API_KEY",
+      "LANGSMITH_TRACING",
+      "LANGSMITH_PROJECT"
+    ]
+  }
+}

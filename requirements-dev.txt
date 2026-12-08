@@ -2,4 +2,4 @@
 -r requirements.txt
 pytest==9.2.0
 ruff==0.17.6
-# pyinstaller is added in phase 5 (packaging agent.exe)
+pyinstaller==6.22.3  # builds the one-file agent.exe (phase 4 packaging)
