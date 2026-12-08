@@ -36,11 +36,11 @@
 - [ ] `manifest.json` תקין ומלא בשורש (פרטים אמיתיים, `download_url` עובד)
 - [ ] `README.md` מפורט: הסבר, ארכיטקטורה, הרצה ב-CLI
 - [x] `.env.example` בלי ערכים; אין `.env` אמיתי בריפו ובהיסטוריה — הוכחה: `.env.example` נוצר בלי ערכים; `git check-ignore .env` → `.env`; `.env` לא מופיע ב-`git status --short`; זה ה-commit הראשון בריפו (אין היסטוריה קודמת)
-- [ ] מבנה תיקיות תואם להנחיות
+- [x] מבנה תיקיות תואם להנחיות — הוכחה: `agent/` (config, errors, llm, tools, state, prompts, nodes, graph, runner, cli), `evals/` (rubric.md, dataset/, results/), `tests/` (+fixtures), `.github/` (ci.yml, pull_request_template.md). תואם SPEC §14
 - [x] `requirements.txt` עם גרסאות נעוצות — הוכחה: `requirements.txt` עם `==` לכל החבילות (langgraph==1.2.25 וכו'), אומת מול `pip show`
 
 ## תאימות לחנות (SafeAI613 AGENT_CONTRACT)
-- [ ] `graph.py` חושף `graph` מקומפל בלי checkpointer; State מכיל `messages`
+- [x] `graph.py` חושף `graph` מקומפל בלי checkpointer; State מכיל `messages` — הוכחה: `agent/graph.py` מגדיר `builder` + `graph = builder.compile()` (ללא checkpointer); `ReviewState(MessagesState)` ב-`agent/state.py`. טסט `tests/test_skeleton.py::test_graph_compiles_and_has_all_nodes` ו-`test_modules_import_without_api_key` עוברים (ייבוא `agent.graph` ללא מפתח)
 - [x] אין יצירת LLM / קריאת מפתחות בזמן import (בדיקה: import בלי `.env` מצליח) — הוכחה: `python -c "import agent, agent.config, agent.llm"` ללא `OPENROUTER_API_KEY` בסביבה → `import OK — no key read at import time`. `get_llm` יוצר את הלקוח וקורא את המפתח רק בתוך הפונקציה
 - [ ] payload של interrupt בפורמט `type/action/details`, resume `approved/edited`
 - [ ] `manifest.json` עובר ולידציה מול `manifest.schema.json` (כולל `runtime`)
