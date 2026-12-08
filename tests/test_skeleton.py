@@ -94,8 +94,11 @@ def test_result_cost_aggregation():
     assert r.total_theoretical_cost_usd == pytest.approx(0.001)
 
 
-def test_stub_nodes_not_yet_implemented():
+def test_intake_validates_input():
+    # Phase 2b (feat/graph) implements the nodes; intake now validates its input
+    # (an empty request raises InputError) instead of the phase-1 NotImplementedError.
     from agent import nodes
+    from agent.errors import InputError
 
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(InputError):
         nodes.intake({})
