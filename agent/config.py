@@ -15,8 +15,13 @@ DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 # Paid model — used by the evals (model comparison, cost). At least one is required.
 PAID_MODEL = "openai/gpt-4o-mini"
 
-# A single fixed judge for all comparisons (LLM-as-judge). Paid model for stability.
-JUDGE_MODEL = "openai/gpt-4o-mini"
+# A single fixed judge for all comparisons (LLM-as-judge), deliberately a paid model
+# that is NOT among the compared models (DEFAULT_MODEL, PAID_MODEL, the third model in
+# evals/compare_models.py). An earlier run used gpt-4o-mini, which is itself a contestant
+# and scored itself 5.0 across the board — self-judge bias. gemini-2.5-flash-lite is a
+# cheap, capable model from a third provider (neither NVIDIA, OpenAI nor Meta), so the
+# judge is independent of every contestant. Verified on openrouter.ai/models (2026-12-09).
+JUDGE_MODEL = "google/gemini-2.5-flash-lite"
 
 # The GuardRail/judge model used INSIDE the graph for scope_gate and the evaluator,
 # regardless of the review model under test. The free default model is too noisy for
@@ -32,6 +37,7 @@ PRICES: dict[str, dict[str, float]] = {
     "google/gemma-4-31b-it:free": {"prompt": 0.0, "completion": 0.0},
     "openai/gpt-4o-mini": {"prompt": 0.00000015, "completion": 0.0000006},
     "meta-llama/llama-3.3-70b-instruct": {"prompt": 0.00000059, "completion": 0.00000079},
+    "google/gemini-2.5-flash-lite": {"prompt": 0.0000001, "completion": 0.0000004},
 }
 
 # A free model has no actual cost; its theoretical cost is computed from an

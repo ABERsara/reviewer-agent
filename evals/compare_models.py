@@ -103,7 +103,8 @@ def judge_report(report: str, task: str, code: str, rubric_text: str) -> dict[st
         f"CODE THAT WAS REVIEWED:\n```python\n{code}\n```\n\n"
         f"REVIEW REPORT TO GRADE:\n{report}\n"
     )
-    llm = get_llm({"configurable": {"model": config.JUDGE_MODEL}})
+    # temperature=0 so the judge's grading is deterministic across runs.
+    llm = get_llm({"configurable": {"model": config.JUDGE_MODEL}}).bind(temperature=0)
     reply = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
     return _extract_scores(getattr(reply, "content", "") or "")
 
