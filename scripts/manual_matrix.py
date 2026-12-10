@@ -1,6 +1,6 @@
 """Manual test matrix — drives the CLI (and the exe) as subprocesses and records results.
 
-Part A of the submission-day checks. For each row it runs ``python -m agent.cli`` (or
+Submission-day checks. For each row it runs ``python -m agent.cli`` (or
 ``dist/reviewer.exe``) with stdin fed in (Y/N for the HITL prompts), captures the full output
 to ``logs/manual-tests/NN-<name>.txt``, detects the report file each review produced, and
 decides PASS/FAIL. Finally it writes ``logs/manual-tests/SUMMARY.md``.
@@ -453,7 +453,126 @@ def run_matrix() -> list[Row]:
         out, rc, to = "dist/reviewer.exe not found — build it first", 0, False
     record(r, out, rc, to)
 
+    # 19 — `reviewer pr` on a throwaway branch in a temp WORKTREE of practicum-web.
+    # A worktree is a separate checkout dir, so the practicum-web working copy is never touched.
+    r = Row(
+        "19",
+        "pr-worktree",
+        "reviewer.exe pr --yes (temp git worktree of practicum-web)",
+        "detects branch/base, reviews the diff, saves a report; working copy untouched",
+    )
+    out, rc, to = _pr_worktree_test(r)
+    record(r, out, rc, to)
+
     return rows
+
+
+def _pr_worktree_test(r: Row) -> tuple[str, int | None, bool]:
+    """Run `reviewer.exe pr` on a disposable branch in a temp worktree of practicum-web."""
+    if not (PRACTICUM / ".git").exists():
+        r.status, r.actual = "SKIP", "practicum-web not found"
+        return "practicum-web not found", 0, False
+    if not EXE.exists():
+        r.status, r.actual = "SKIP", "dist/reviewer.exe not built"
+        return "exe not built", 0, False
+
+    branch = f"reviewer-pr-matrix-{int(time.time())}"
+    # The practicum-web working copy may already have unrelated local edits; capture its
+    # state so we can assert the worktree run introduces NO new changes to it.
+    status_before = subprocess.run(
+        ["git", "-C", str(PRACTICUM), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+    ).stdout
+    with tempfile.TemporaryDirectory() as tmp:
+        tmpd = Path(tmp)
+        wt = tmpd / "wt"
+        tool = tmpd / "tool"
+        tool.mkdir()
+        # Keep the real .env NEXT TO a copied exe (frozen apps read their own dir), so the
+        # key never lands inside the worktree.
+        shutil.copy2(EXE, tool / "reviewer.exe")
+        shutil.copy2(REPO / ".env", tool / ".env")
+
+        add = subprocess.run(
+            ["git", "-C", str(PRACTICUM), "worktree", "add", "-b", branch, str(wt), "HEAD"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if add.returncode != 0:
+            r.status, r.actual = "SKIP", f"worktree add failed: {add.stderr.strip()}"
+            return add.stdout + add.stderr, add.returncode, False
+        try:
+            _make_change_and_commit(wt)
+            proc = subprocess.run(
+                [str(tool / "reviewer.exe"), "pr", "--yes", "--model", "openai/gpt-4o-mini"],
+                cwd=str(wt),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=PER_TEST_TIMEOUT,
+                env=base_env(),
+            )
+            out = (proc.stdout or "") + (proc.stderr or "")
+            ran = "[PR]" in out and "Entering Node: pr_review" in out
+            verdict = "## Verdict" in out
+            saved = "Report saved to" in out
+            # The practicum-web working copy must be unchanged by the worktree run: compare
+            # its git status to the baseline (it may have had unrelated edits to begin with).
+            status_after = subprocess.run(
+                ["git", "-C", str(PRACTICUM), "status", "--porcelain"],
+                capture_output=True,
+                text=True,
+            ).stdout
+            untouched = status_after.strip() == status_before.strip()
+            r.actual = (
+                f"pr_ran={ran}; verdict={verdict}; saved={saved}; "
+                f"working_copy_untouched={untouched}; rc={proc.returncode}"
+            )
+            r.status = "PASS" if ran and verdict and saved and untouched else "FAIL"
+            return out, proc.returncode, False
+        except subprocess.TimeoutExpired as exc:
+            r.status, r.actual = "FAIL", "timed out"
+            return (exc.stdout or "") + (exc.stderr or ""), None, True
+        finally:
+            subprocess.run(
+                ["git", "-C", str(PRACTICUM), "worktree", "remove", "--force", str(wt)],
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(PRACTICUM), "branch", "-D", branch],
+                capture_output=True,
+                text=True,
+            )
+
+
+def _make_change_and_commit(wt: Path) -> None:
+    """Make a small reviewable Python change in the worktree and commit it (so there is a diff)."""
+    target = wt / "backend" / "app" / "api" / "v1" / "endpoints" / "forum.py"
+    if target.exists():
+        text = target.read_text(encoding="utf-8", errors="replace")
+        target.write_text(text + "\n# matrix test: trailing comment (reviewer pr smoke test)\n")
+    else:
+        target = wt / "pr_matrix_sample.py"
+        target.write_text("def add(a, b):\n    return a + b\n")
+    for args in (
+        ["add", "-A"],
+        [
+            "-c",
+            "user.email=matrix@test",
+            "-c",
+            "user.name=matrix",
+            "commit",
+            "-m",
+            "matrix: reviewer pr smoke test",
+            "--no-gpg-sign",
+        ],
+    ):
+        subprocess.run(["git", "-C", str(wt), *args], capture_output=True, text=True, check=True)
 
 
 def langsmith_check(row: Row) -> str:
@@ -471,7 +590,9 @@ def langsmith_check(row: Row) -> str:
     project = os.environ.get("LANGSMITH_PROJECT", "reviewer-agent")
     try:
         client = Client()
-        runs = list(client.list_runs(project_name=project, limit=400))
+        # The LangSmith API caps list_runs at 100 per request; 100 recent runs easily
+        # cover the latest review's node set.
+        runs = list(client.list_runs(project_name=project, limit=100))
     except Exception as exc:  # noqa: BLE001
         row.status = "CANNOT VERIFY"
         row.actual = f"LangSmith query failed: {exc}"
@@ -515,12 +636,15 @@ def write_summary(rows: list[Row]) -> None:
     lines.append("")
     lines.append("## Notes & findings")
     lines.append(
-        "- **08 / 09 (free-text out-of-scope):** typed as bare free text at the prompt, the "
-        "input is treated as a **path** (`_dispatch` → `_run_review_command(free_text=True)`), so "
-        "it fails in `intake` with *“Path does not exist”* and never reaches `scope_gate`. "
-        "SPEC §3 says free text should be refused by the scope gate — a **discrepancy** to address "
-        "(candidate for Part B). The scope GuardRail itself works when a valid `.py` path is given "
-        "with an out-of-scope `--task` (see `evals/results/scope.csv`, refusal_rate 0.89)."
+        "- **08 / 09 (free-text out-of-scope):** fixed (PR #12). Free text that is not an existing "
+        "path is routed to the scope gate and refused politely in English (\"Sorry, I can't help "
+        'with this request…") — it is no longer treated as a path, so there is no "Path does not '
+        'exist" error. The Hebrew inputs here also show that non-English input is still accepted.'
+    )
+    lines.append(
+        "- **19 (reviewer pr):** runs the frozen `reviewer.exe pr` on a throwaway branch inside a "
+        "temporary `git worktree` of practicum-web, so its working copy is never touched (the test "
+        "also asserts `git status` there stays clean); the worktree and branch are removed after."
     )
     lines.append(
         "- **15 (missing key):** `python -m agent.cli` always reloads the repo `.env` "

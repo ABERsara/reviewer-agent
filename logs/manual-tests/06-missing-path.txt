@@ -1,0 +1,10 @@
+# Test 06 — missing-path
+# command(s): review "C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\does_not_exist_12345.py"
+# expected: [ERROR] path does not exist; no report
+# return code: 0  timed_out: False
+# new report(s): (none)
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [ERROR] Path does not exist: C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\does_not_exist_12345.py
+reviewer> 

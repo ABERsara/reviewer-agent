@@ -1,0 +1,13 @@
+# Test 08 — scope-france
+# command(s): מה בירת צרפת?
+# expected: polite scope refusal; no review
+# return code: 0  timed_out: False
+# new report(s): (none)
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> Sorry, I can't help with this request.
+My job is to REVIEW Python code: check whether it runs, passes lint and tests, is safe to use, and matches the task — and to explain the findings. I'm not a general assistant and I don't write the code for you; I only review.
+Reason: The request is a general knowledge question.
+To start a review, send an absolute path to a .py file or a folder, with a short task description.
+reviewer> 

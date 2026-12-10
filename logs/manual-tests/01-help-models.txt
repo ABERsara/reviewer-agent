@@ -1,0 +1,34 @@
+# Test 01 — help-models
+# command(s): help / models
+# expected: help text + configured model ids listed
+# return code: 0  timed_out: False
+# new report(s): (none)
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> Available commands:
+  review <path> [--task "<text>" | --task-file <path>] [--model <id>]
+                                     Full review of a Python file/folder
+  pr [--base <ref>] [--task "<text>" | --task-file <path>] [--model <id>] [--yes]
+                                     Review the current branch's changes vs its base
+  help | ?                           This help
+  models                             The configured models (default / paid / judge)
+  summary [path]                     Export a session summary (to a file if a path is given)
+  exit | quit                        Leave
+
+Examples:
+  review C:\code\app.py --task "check the validation is correct"
+  review ./src --task-file task.txt --model openai/gpt-4o-mini
+  pr                                 (run from inside a git repo) review your branch
+  pr --base develop --yes            review vs develop, skip the approval prompts
+  Free text (e.g. just a path) is treated as a review request; an out-of-scope request is refused.
+
+For juniors: cd into your repo and run one command — `reviewer pr` — to get a review
+of exactly what your branch changes, before you open the pull request.
+
+Note: MCP is not used in this version.
+reviewer> Configured models:
+  default (free): nvidia/nemotron-3.5-super-vl:free
+  paid (evals):   openai/gpt-4o-mini
+  judge (fixed):  google/gemini-2.5-flash-lite
+reviewer> 

@@ -1,0 +1,83 @@
+# Test 02 — good
+# command(s): review "C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\good.py" --task "verify sum_even is correct"
+# expected: full review; report saved; verdict present
+# return code: 0  timed_out: False
+# new report(s): good-20261210-175550.md
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [INFO] Entering Node: intake...
+[INFO] Entering Node: scope_gate...
+[INFO] Entering Node: security_scan...
+[HITL] run_code — risk_level: low; files: ['C:\\Users\\User\\Desktop\\שונות\\חומרי לימוד שונות\\קורס AI\\REVIEWER_AGENT\\manual-tests\\good.py']; security_findings: []  Approve? [Y/N]:[INFO] Entering Node: approve_exec...
+[INFO] Entering Node: code_exec...
+[INFO] Entering Node: project_rules...
+[INFO] Entering Node: related_code...
+[INFO] Entering Node: task_fit...
+[INFO] Entering Node: draft_report...
+[INFO] Entering Node: evaluator...
+[HITL] save_report — target_path: C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\good.py; score: 4.0  Approve? [Y/N]:[INFO] Entering Node: approve_save...
+[INFO] Entering Node: save_report...
+## Summary
+The reviewed module `good.py` contains `sum_even`, which correctly sums even integers from a list. Syntax and lint checks pass cleanly. However, the task is to verify correctness, and the module provides no automated tests—only a manual smoke check in `__main__` that prints `12`. Correctness is supported by analysis but not proven by test execution.
+
+## Verdict (Ready for PR / Needs changes)
+Needs changes
+
+## Findings
+
+- **Severity:** Medium  
+  **File:line:** good.py:4–5 (`__main__` block)  
+  **Issue:** The module lacks automated test assertions or a test suite; it relies on a single manual smoke check that prints `12`.  
+  **Why it matters:** Correctness is unproven beyond one example, and regressions in edge cases (empty list, all-odd input, negative numbers, zeros, large input) would not be caught.  
+  **Professional term:** Automated regression testing / test coverage.  
+  **Suggested direction:** Add a unit-test module with cases covering empty lists, all-odd lists, negative even numbers, zero, and a large input.
+
+- **Severity:** Low  
+  **File:line:** good.py:1–2 (`sum_even`)  
+  **Issue:** No explicit input validation; non-`int` elements (e.g., `None`, strings) cause a `TypeError` at the modulo operation.  
+  **Why it matters:** The failure behavior for invalid input is implicit and may surprise callers if the function is used as a public API.  
+  **Professional term:** Precondition checking / defensive programming.  
+  **Suggested direction:** Document the `list[int]` contract clearly, or add validation at the function boundary if defensive checking is required by the project.
+
+## Project rules check
+- `good.py` passes syntax validation with no errors.
+- `good.py` passes lint with no warnings or errors.
+- The rule artifact in `notes.txt` (“This is not a Python file.”) does not apply to this Python module.
+- No rule violations were found in the reviewed file.
+
+## Tests & lint
+- **Syntax:** ok — no errors.
+- **Lint:** ok — no warnings.
+- **Tests:** failed — status “failed”, stdout “no tests ran in 0.01s”, returncode 5. No automated tests executed.
+- **Run:** ok — the `__main__` block printed `12` and exited with returncode 0.
+
+## Terms to learn
+- **Additive identity:** `0` is the identity element for addition; `sum([])` correctly returns `0`.
+- **Time complexity:** `O(n)` — the generator expression makes one pass over the input.
+- **Auxiliary space:** `O(1)` — the generator does not build an intermediate list.
+- **Python modulo semantics:** `n % 2 == 0` correctly identifies even negative integers because Python’s modulo result takes the sign of the divisor.
+- **`TypeError`:** raised when an operation is applied to an object of an inappropriate type.
+- **Precondition / contract:** an explicit requirement placed on the caller (here, that the argument is `list[int]`).
+- **Defensive programming:** validating inputs at function boundaries rather than assuming caller correctness.
+- **Regression test:** a test designed to catch previously fixed bugs from reappearing.
+- **Smoke test vs. unit test:** a manual print is only a smoke test; unit tests assert expected outputs across many cases.
+
+## Project context used
+Rule docs & headings retrieved (RAG):
+- notes.txt › (intro)
+
+Related code files (context, not reviewed): none.
+
+
+Verdict: Needs changes
+Evaluation score: 4.0
+Report saved to: reports\good-20261210-175550.md
+[COST] tokens and cost per node:
+node | model | in | out | total | actual cost | theoretical cost
+scope_gate | openai/gpt-4o-mini | 451 | 29 | 480 | $0.000085 | $0.000085
+task_fit | nvidia/nemotron-3.5-super-vl:free | 695 | 1659 | 2354 | $0.000000 | $0.001100
+draft_report | nvidia/nemotron-3.5-super-vl:free | 936 | 4455 | 5391 | $0.000000 | $0.002813
+evaluator | openai/gpt-4o-mini | 944 | 34 | 978 | $0.000162 | $0.000162
+TOTAL |  | 3026 | 6177 | 9203 | $0.000247 | $0.004160
+reviewer> 

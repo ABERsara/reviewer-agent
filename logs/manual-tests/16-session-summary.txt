@@ -1,0 +1,2 @@
+Session summary (1 reviews):
+1. C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\good.py — verdict: Needs changes, score: 4.0, theoretical cost: $0.003546

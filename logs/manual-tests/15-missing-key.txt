@@ -1,0 +1,12 @@
+# Test 15 — missing-key
+# command(s): review "C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\good.py" --task "verify"  (exe in a folder with no .env; key stripped from env)
+# expected: clear missing-key error; REPL does not crash
+# return code: 0  timed_out: False
+# new report(s): (none)
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+[ERROR] OPENROUTER_API_KEY is missing — add it to .env (see .env.example).
+reviewer> [INFO] Entering Node: intake...
+[ERROR] OPENROUTER_API_KEY is missing — add it to your .env file (see .env.example)
+reviewer> 

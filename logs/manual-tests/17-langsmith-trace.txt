@@ -1,0 +1,9 @@
+# Test 17 — langsmith-trace
+# command(s): LangSmith API query
+# expected: latest trace contains the review nodes
+# return code: 0  timed_out: False
+# new report(s): (none)
+======================================================================
+LangSmith project: reviewer-agent
+runs scanned: 100
+nodes seen in LangSmith project 'reviewer-agent': ['code_exec', 'draft_report', 'evaluator', 'intake', 'project_rules', 'related_code', 'save_report', 'scope_gate', 'security_scan', 'task_fit']; missing: []

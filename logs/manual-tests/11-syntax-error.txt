@@ -1,0 +1,86 @@
+# Test 11 — syntax-error
+# command(s): review "C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\syntax_error.py" --task "review this file"
+# expected: review runs; syntax failure reported; report saved
+# return code: 0  timed_out: False
+# new report(s): syntax_error-20261210-180329.md
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [INFO] Entering Node: intake...
+[INFO] Entering Node: scope_gate...
+[INFO] Entering Node: security_scan...
+[HITL] run_code — risk_level: low; files: ['C:\\Users\\User\\Desktop\\שונות\\חומרי לימוד שונות\\קורס AI\\REVIEWER_AGENT\\manual-tests\\syntax_error.py']; security_findings: []  Approve? [Y/N]:[INFO] Entering Node: approve_exec...
+[INFO] Entering Node: code_exec...
+[INFO] Entering Node: project_rules...
+[INFO] Entering Node: related_code...
+[INFO] Entering Node: task_fit...
+[INFO] Entering Node: draft_report...
+[INFO] Entering Node: evaluator...
+[HITL] save_report — target_path: C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\syntax_error.py; score: 5.0  Approve? [Y/N]:[INFO] Entering Node: approve_save...
+[INFO] Entering Node: save_report...
+## Summary
+The reviewed file `syntax_error.py` attempts to define a `greet` function, but the source is invalid Python. The function header `def greet(name)` is missing the required colon, so the module cannot be parsed, imported, or executed. Pytest stops during collection and no tests run. Direct execution raises the same `SyntaxError`. Security risk is low and there are no security findings, but the code is not in a reviewable state until the syntax is fixed.
+
+## Verdict (Ready for PR / Needs changes)
+Needs changes
+
+## Findings
+
+- **Severity:** Critical  
+  **File:line:** syntax_error.py:1  
+  **Issue:** `def greet(name)` is missing the trailing colon required by Python function syntax.  
+  **Why it matters:** Without the colon the source violates Python grammar and cannot be compiled, imported, or run; this blocks every test and any runtime behavior.  
+  **Professional term:** Syntax error  
+  **Suggested direction:** Add the colon at the end of the function header so the parser can accept the function block.
+
+- **Severity:** Medium  
+  **File:line:** syntax_error.py:1  
+  **Issue:** Once the syntax is fixed, `greet` will raise `TypeError` if called with `None` or any non-string value because it uses `+` concatenation.  
+  **Why it matters:** The function assumes its argument is always a string, so invalid input crashes at runtime instead of being handled gracefully.  
+  **Professional term:** TypeError / missing input validation  
+  **Suggested direction:** Define what input types `greet` accepts and explicitly handle or reject non-string arguments.
+
+- **Severity:** Low  
+  **File:line:** syntax_error.py:1  
+  **Issue:** Passing an empty string returns `"Hello "`, which may be an unintended result.  
+  **Why it matters:** Edge cases like empty input can produce output that looks incorrect to callers if not specified.  
+  **Professional term:** Edge case  
+  **Suggested direction:** Decide whether an empty name is valid and document the expected output.
+
+## Project rules check
+`notes.txt` states “This is not a Python file.” with a negative score. `syntax_error.py` confirms that assessment: it is not valid, importable Python because of the missing colon. The file does not meet the basic project expectation of being a parseable Python module.
+
+## Tests & lint
+- **Syntax check:** Failed — `SyntaxError: expected ':'` at `syntax_error.py:1`.
+- **Lint:** Failed — same syntax error reported at line 1.
+- **Pytest tests:** Failed — collection interrupted; pytest could not import the module and returned exit code 2. No tests were executed.
+- **Direct run:** Failed — running the file raises `SyntaxError` before any code executes (exit code 1).
+- **Security:** Risk level low; no security findings.
+
+## Terms to learn
+- **Syntax error:** A mistake in source code that breaks the language's grammar, preventing the program from being parsed or executed.
+- **Pytest collection:** The stage where pytest discovers and imports test modules before actually running any tests.
+- **TypeError:** An exception raised when an operation is applied to an object of an inappropriate type.
+- **Concatenation:** Joining two strings together, typically with the `+` operator.
+- **Edge case:** A situation at the boundary of expected input, such as an empty string or `None`.
+- **Importable module:** A Python file that can be imported by other code without raising errors.
+- **Function header:** The first line of a function definition, which must end with a colon in Python.
+
+## Project context used
+Rule docs & headings retrieved (RAG):
+- notes.txt › (intro)
+
+Related code files (context, not reviewed): none.
+
+
+Verdict: Needs changes
+Evaluation score: 5.0
+Report saved to: reports\syntax_error-20261210-180329.md
+[COST] tokens and cost per node:
+node | model | in | out | total | actual cost | theoretical cost
+scope_gate | openai/gpt-4o-mini | 448 | 21 | 469 | $0.000080 | $0.000080
+task_fit | nvidia/nemotron-3.5-super-vl:free | 1430 | 948 | 2378 | $0.000000 | $0.000783
+draft_report | nvidia/nemotron-3.5-super-vl:free | 1743 | 3582 | 5325 | $0.000000 | $0.002411
+evaluator | openai/gpt-4o-mini | 972 | 37 | 1009 | $0.000168 | $0.000168
+TOTAL |  | 4593 | 4588 | 9181 | $0.000248 | $0.003442
+reviewer> 

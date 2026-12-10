@@ -1,0 +1,13 @@
+# Test 09 — scope-write-code
+# command(s): תכתבי לי פונקציה שממיינת רשימה במקומי
+# expected: scope refusal (write_code is out of scope)
+# return code: 0  timed_out: False
+# new report(s): (none)
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> Sorry, I can't help with this request.
+My job is to REVIEW Python code: check whether it runs, passes lint and tests, is safe to use, and matches the task — and to explain the findings. I'm not a general assistant and I don't write the code for you; I only review.
+Reason: The user is asking to write a sorting function.
+To start a review, send an absolute path to a .py file or a folder, with a short task description.
+reviewer> 

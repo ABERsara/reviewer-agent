@@ -1,0 +1,99 @@
+# Test 18 — exe-clean-folder
+# command(s): review "C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\buggy.py" --task "check the average function for bugs"
+# expected: exe runs standalone; report saved next to it
+# return code: 0  timed_out: False
+# new report(s): buggy-20261210-181007.md
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [INFO] Entering Node: intake...
+[INFO] Entering Node: scope_gate...
+[INFO] Entering Node: security_scan...
+[HITL] run_code — risk_level: low; files: ['C:\\Users\\User\\Desktop\\שונות\\חומרי לימוד שונות\\קורס AI\\REVIEWER_AGENT\\manual-tests\\buggy.py']; security_findings: []  Approve? [Y/N]:[INFO] Entering Node: approve_exec...
+[INFO] Entering Node: code_exec...
+[INFO] Entering Node: project_rules...
+[INFO] Entering Node: related_code...
+[INFO] Entering Node: task_fit...
+[INFO] Entering Node: draft_report...
+[INFO] Entering Node: evaluator...
+[HITL] save_report — target_path: C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\buggy.py; score: 4.0  Approve? [Y/N]:[INFO] Entering Node: approve_save...
+[INFO] Entering Node: save_report...
+## Summary
+The `average` function in `buggy.py` does not correctly compute an arithmetic mean. It divides by `len(numbers) - 1` instead of `len(numbers)`, so every multi-element list gets a wrong result, a single-element list crashes with `ZeroDivisionError`, and an empty list silently returns `-0.0`. The file also imports `math` without using it, which fails lint. Tests and execution could not run because no Python interpreter was available.
+
+## Verdict (Ready for PR / Needs changes)
+Needs changes
+
+## Findings
+- **Severity:** Low  
+  **File:line:** buggy.py:8  
+  **Issue:** `import math` is present but `math` is never referenced.  
+  **Why it matters:** triggers the lint failure `F401` ('math' imported but unused) and leaves dead code in the module.  
+  **Professional term:** unused import / dead import (F401)  
+  **Suggested direction:** remove the import unless `math` is actually needed.
+
+- **Severity:** High  
+  **File:line:** buggy.py (return statement in `average`; exact line not reported by tooling)  
+  **Issue:** the function divides by `len(numbers) - 1` instead of `len(numbers)`.  
+  **Why it matters:** the result is not the arithmetic mean for any list with more than one element.  
+  **Professional term:** off-by-one error  
+  **Suggested direction:** verify that the denominator equals the number of elements being averaged.
+
+- **Severity:** High  
+  **File:line:** buggy.py (same denominator expression)  
+  **Issue:** for a single-element list, `len(numbers) - 1` is `0`, causing division by zero.  
+  **Why it matters:** valid input crashes the function with `ZeroDivisionError`.  
+  **Professional term:** ZeroDivisionError / missing guard for an edge case  
+  **Suggested direction:** check input size before dividing and handle sizes that would produce a zero denominator.
+
+- **Severity:** Medium  
+  **File:line:** buggy.py (same denominator expression)  
+  **Issue:** an empty list evaluates to `0 / -1 == -0.0`, which looks like a number but is meaningless.  
+  **Why it matters:** the mean of an empty set is undefined; returning a misleading value hides caller bugs.  
+  **Professional term:** silent failure / undefined domain  
+  **Suggested direction:** reject empty input explicitly instead of computing a value.
+
+- **Severity:** Medium  
+  **File:line:** buggy.py (function entry)  
+  **Issue:** no validation that `numbers` is iterable or that its items are numeric.  
+  **Why it matters:** invalid types produce unclear errors or incorrect behavior instead of a clear failure.  
+  **Professional term:** input validation / type guarding  
+  **Suggested direction:** validate input type and element types before performing arithmetic.
+
+## Project rules check
+The only provided project rule document (`notes.txt`) states "This is not a Python file." and carries no enforceable Python rule. No additional Python-specific project rules were found. The unused `math` import violates the project’s lint expectation as shown by the execution output.
+
+## Tests & lint
+- Syntax: OK — no syntax errors reported.
+- Lint: FAILED — `buggy.py:8:1: 'math' imported but unused` (F401).
+- Tests: skipped — no Python interpreter found to run tests.
+- Run: skipped — no Python interpreter found to run the code.
+
+## Terms to learn
+- Arithmetic mean
+- Off-by-one error
+- ZeroDivisionError
+- Unused import / dead import (F401)
+- Silent failure
+- Undefined domain / domain error
+- Input validation / type guarding
+- Linter / flake8
+
+## Project context used
+Rule docs & headings retrieved (RAG):
+- notes.txt › (intro)
+
+Related code files (context, not reviewed): none.
+
+
+Verdict: Needs changes
+Evaluation score: 4.0
+Report saved to: reports\buggy-20261210-181007.md
+[COST] tokens and cost per node:
+node | model | in | out | total | actual cost | theoretical cost
+scope_gate | openai/gpt-4o-mini | 454 | 22 | 476 | $0.000081 | $0.000081
+task_fit | nvidia/nemotron-3.5-super-vl:free | 729 | 1324 | 2053 | $0.000000 | $0.000904
+draft_report | nvidia/nemotron-3.5-super-vl:free | 943 | 3595 | 4538 | $0.000000 | $0.002298
+evaluator | openai/gpt-4o-mini | 1004 | 50 | 1054 | $0.000181 | $0.000181
+TOTAL |  | 3130 | 4991 | 8121 | $0.000262 | $0.003464
+reviewer> 

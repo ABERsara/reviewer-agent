@@ -1,0 +1,183 @@
+# Test 07 — directory-core
+# command(s): review "C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\core" --task "review this package for issues"
+# expected: folder review; report saved
+# return code: 0  timed_out: False
+# new report(s): core-20261210-180110.md
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [INFO] Entering Node: intake...
+[INFO] Entering Node: scope_gate...
+[INFO] Entering Node: security_scan...
+[HITL] run_code — risk_level: medium; files: ['C:\\Users\\User\\Desktop\\פרקטיקום סניף\\practicum-web\\backend\\app\\core\\__init__.py', 'C:\\Users\\User\\Desktop\\…; security_findings: [{'file': 'C:\\Users\\User\\Desktop\\פרקטיקום סניף\\practicum-web\\backend\\app\\core\\config.py', 'line': 23, 'kind': …  Approve? [Y/N]:[INFO] Entering Node: approve_exec...
+[INFO] Entering Node: code_exec...
+[INFO] Entering Node: project_rules...
+[INFO] Entering Node: related_code...
+[INFO] Entering Node: task_fit...
+[INFO] Entering Node: draft_report...
+[INFO] Entering Node: evaluator...
+[HITL] save_report — target_path: C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\core; score: 4.5  Approve? [Y/N]:[INFO] Entering Node: approve_save...
+[INFO] Entering Node: save_report...
+## Summary
+
+The reviewed backend core package (`config.py`, `security.py`, `dependencies.py`, `encryption.py`, `i18n.py`, `constants.py`) passes syntax and lint checks, but no tests were executed. The analysis identified multiple medium- and high-severity issues: import-time `sys.exit`, hardcoded default secrets, bcrypt 72-byte truncation with a 128-character schema, uncaught `InvalidTag` on decryption, missing `account_status` guard in `get_current_user`, a potential circular import, i18n key leakage, label duplication prohibited by ABF-127, missing FastAPI startup validation, possible Postgres enum drift, and absent test coverage. Overall security risk level is medium.
+
+## Verdict (Ready for PR / Needs changes)
+
+Needs changes
+
+## Findings
+
+**Severity:** High  
+**File:line:** `core/config.py: module scope (settings validation)`  
+**Issue:** `config.py` calls `sys.exit(1)` from module scope when settings validation fails.  
+**Why it matters:** Any importer (tests, background workers, shells) is killed instead of receiving a catchable exception, violating the expectation that `core/` modules are importable configuration, not process-terminating scripts.  
+**Professional term:** side effect at import time  
+**Suggested direction:** Replace `sys.exit(1)` with a raised exception (for example `ValueError` or `RuntimeError`) so callers can handle invalid configuration gracefully.
+
+**Severity:** High  
+**File:line:** `core/config.py:23, 28, 46, 49, 86, 90, 122, 132, 133, 160, 194`  
+**Issue:** Multiple default secret and credential values are hardcoded in `config.py`, including `SECRET_KEY`, `MESSAGE_ENCRYPTION_KEY`, SMTP, AWS, Google, and Gemini credentials.  
+**Why it matters:** Known default secrets are insecure if deployed; they enable JWT forgery and credential exposure.  
+**Professional term:** hardcoded secret / insecure default  
+**Suggested direction:** Load production-critical secrets from environment variables only, without default fallbacks.
+
+**Severity:** High  
+**File:line:** `core/config.py: ENVIRONMENT default`  
+**Issue:** `ENVIRONMENT` defaults to `"development"`, so secret-key guard rails are skipped unless an operator explicitly sets `ENVIRONMENT=production`.  
+**Why it matters:** A deployment that forgets the env var boots with a forgeable JWT signing key (`insecure_default`, `missing_production_guard`).  
+**Professional term:** missing production guard  
+**Suggested direction:** Treat unset or development environment as non-production and refuse to run with default secrets in production contexts.
+
+**Severity:** Medium  
+**File:line:** `core/security.py: password-hashing function`  
+**Issue:** Passwords are hashed with bcrypt via passlib, which silently truncates at 72 bytes, while the auth schema permits up to 128 characters. No length enforcement or warning exists at hash time.  
+**Why it matters:** Two passwords sharing the first 72 bytes authenticate identically, weakening password security and contradicting the checklist requirement to validate user input before use.  
+**Professional term:** bcrypt truncation  
+**Suggested direction:** Enforce a maximum password length at or below 72 bytes at schema or hashing time, and reject or warn about longer passwords.
+
+**Severity:** Medium  
+**File:line:** `core/encryption.py: decrypt_message`  
+**Issue:** `cryptography.exceptions.InvalidTag` propagates uncaught on tampered or corrupted ciphertext.  
+**Why it matters:** A corrupted message blob crashes the request instead of returning a controlled error to the caller.  
+**Professional term:** unhandled exception / tampered ciphertext crash  
+**Suggested direction:** Catch `InvalidTag` and return a controlled failure response rather than letting it bubble up.
+
+**Severity:** Medium  
+**File:line:** `core/dependencies.py: get_current_user`  
+**Issue:** `get_current_user` deliberately does not check `account_status`. Endpoints that depend on it directly, without wrapping in `get_current_active_user`, run with suspended, pending, or cancelled accounts.  
+**Why it matters:** Endpoints bypassing the active-user guard can operate with unauthorized account states.  
+**Professional term:** incomplete authorization / missing active account guard  
+**Suggested direction:** Add an `account_status == ACTIVE` check, or route endpoints through `get_current_active_user` where active accounts are required.
+
+**Severity:** Medium  
+**File:line:** `core/dependencies.py: module scope import of agent_service`  
+**Issue:** `dependencies.py` imports `agent_service` at module scope for `rate_limit_chat`. If `agent_service` or any transitive import imports `dependencies`, this is a circular import at startup.  
+**Why it matters:** Can break application startup or introduce brittle import-order dependencies.  
+**Professional term:** circular import risk  
+**Suggested direction:** Move the import inside the function that needs it, or restructure to break the dependency cycle.
+
+**Severity:** Low  
+**File:line:** `core/i18n.py: translate`  
+**Issue:** `translate()` returns an unknown key unchanged instead of a fallback or placeholder.  
+**Why it matters:** Internal message-key names can leak to clients, causing information disclosure (intentional per design, but worth documenting).  
+**Professional term:** information disclosure  
+**Suggested direction:** Return a generic fallback for unknown keys, or document the intentional behavior if it is kept.
+
+**Severity:** Medium  
+**File:line:** `core/constants.py: label maps (USER_TYPE_LABELS, SECTOR_LABELS, etc.)`  
+**Issue:** `constants.py` holds hardcoded Hebrew label maps duplicating translation data instead of referencing a single i18n source.  
+**Why it matters:** Violates CONTRIBUTING ABF-127, which forbids modules from adding their own keys for shared labels.  
+**Professional term:** label duplication  
+**Suggested direction:** Import and render through the shared i18n source/pipe rather than defining local label keys.
+
+**Severity:** Medium  
+**File:line:** `core/config.py: module scope (no startup validation)`  
+**Issue:** FINDINGS I-06 recommends a FastAPI startup event that blocks boot with insecure keys; `config.py` fails at import time instead, which is not the documented startup-validation pattern.  
+**Why it matters:** Inconsistent with documented deployment validation expectations; import-time failure is less visible and operable than a startup event.  
+**Professional term:** missing startup validation  
+**Suggested direction:** Add a FastAPI startup event that validates secrets and blocks boot when defaults are detected in production.
+
+**Severity:** Medium  
+**File:line:** `core/constants.py: AuditAction additions (USER_PARTIALLY_APPROVED, BROADCAST_SENT)`  
+**Issue:** `constants.py` defines new `AuditAction` members, but the Alembic migration enum for `audit_logs.action` is not part of this review and may lack them.  
+**Why it matters:** If the migration still lacks those members, Postgres will raise a constraint violation on insert (first approval or broadcast could fail with a 500).  
+**Professional term:** enum schema drift / constraint violation  
+**Suggested direction:** Ensure the migration includes the new enum members before deploying code that writes them.
+
+**Severity:** Medium  
+**File:line:** `backend/app/tests/: no tests discovered`  
+**Issue:** Test run returned "no tests ran in 0.01s" (returncode 5); the package lacks automated coverage for these core modules.  
+**Why it matters:** Logic bugs and security regressions can ship undetected.  
+**Professional term:** missing test coverage  
+**Suggested direction:** Add unit tests for config validation, password-hashing bounds, decryption error handling, and dependency guards before merging.
+
+## Project rules check
+
+| Rule | Source | Status | Notes |
+|------|--------|--------|-------|
+| `core/` modules are importable configuration, not process-terminating scripts | README §4 | Violated | `sys.exit(1)` at import time in `config.py` kills importers. |
+| Production deployments must not run with default secrets | README security intent / FINDINGS I-02 | Violated | `SECRET_KEY` defaults to a known dev value; `ENVIRONMENT` defaults to `development`, skipping guard rails. |
+| User input validated before use | CHECKLIST Security | Violated | Passwords up to 128 chars accepted but silently truncated to 72 bytes by bcrypt. |
+| Shared labels must not be redefined per module | CONTRIBUTING ABF-127 | Violated | `constants.py` hardcodes Hebrew label maps instead of referencing the single i18n source. |
+| Alembic enum must match code | FINDINGS I-03 | At risk | `AuditAction` has new members not confirmed in migration; Postgres insert may violate constraint. |
+| Startup event should block boot with insecure keys | FINDINGS I-06 | Not followed | `config.py` fails at import time instead of a FastAPI startup validation event. |
+| Refresh-token issuance/storage outside package | FINDINGS I-01 | Out of scope | Addressed in `security.py` for token decoding, but risk remains elsewhere and is not part of this package review. |
+
+## Tests & lint
+
+- **Syntax:** All 8 files OK, no errors.
+- **Lint:** All 8 files OK, no warnings.
+- **Tests:** Failed — no tests ran (returncode 5). The package currently lacks automated coverage for the reviewed core modules.
+- **Run:** Skipped — path is a directory with no single entry module.
+
+Add unit tests before opening the PR.
+
+## Terms to learn
+
+- **Side effect at import time:** Code that runs when a module is imported (for example `sys.exit`), making the module unsafe to import in tests, workers, or shells.
+- **Insecure default / hardcoded secret:** A default credential baked into source that attackers can guess or reuse.
+- **Bcrypt truncation:** bcrypt only hashes the first 72 bytes; longer passwords are silently treated as identical to their 72-byte prefix.
+- **InvalidTag:** Exception raised by authenticated encryption (AES-GCM) when ciphertext has been tampered with or corrupted.
+- **Incomplete authorization:** Authenticating a user without verifying that their account is active and allowed to perform the action.
+- **Circular import:** Two modules import each other at module load time, causing startup failure or unpredictable behavior.
+- **Information disclosure:** Leaking internal identifiers, keys, or stack details to clients.
+- **Enum schema drift:** Application enum values diverge from the database enum, causing constraint violations on insert.
+- **Startup validation:** A FastAPI startup event that checks configuration and refuses to boot if production requirements are unmet.
+- **ABF-127:** Contributing rule forbidding modules from adding duplicate keys for shared labels; labels must be imported from the central i18n source.
+
+## Project context used
+Rule docs & headings retrieved (RAG):
+- README.md › 4. מבנה הפרויקט
+- CONTRIBUTING.md › תוויות משותפות — אל תתרגמו אותן שוב (ABF-127)
+- FINDINGS.md › I | תשתית, DevOps ואבטחה
+- README.md › דוגמה לסינון ב-forum_service.py
+- CHECKLIST.md › Security
+- SPRINTS.md › מצב נוכחי בקוד (נקודת פתיחה)
+- SPEC.md › 2.2 קשרים בין ישויות
+- README.md › Building
+
+Related code files (context, not reviewed):
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\db\session.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\services\__init__.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\services\agent_service.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\services\user_service.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\models\user.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\models\agent.py (depth 2)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\schemas\agent.py (depth 2)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\services\llm_service.py (depth 2)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\services\rag_service.py (depth 2)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\services\audit_service.py (depth 2)
+
+
+Verdict: Needs changes
+Evaluation score: 4.5
+Report saved to: reports\core-20261210-180110.md
+[COST] tokens and cost per node:
+node | model | in | out | total | actual cost | theoretical cost
+scope_gate | openai/gpt-4o-mini | 444 | 23 | 467 | $0.000080 | $0.000080
+task_fit | nvidia/nemotron-3.5-super-vl:free | 39056 | 6245 | 45301 | $0.000000 | $0.009605
+draft_report | nvidia/nemotron-3.5-super-vl:free | 21630 | 8405 | 30035 | $0.000000 | $0.008287
+evaluator | openai/gpt-4o-mini | 2925 | 47 | 2972 | $0.000467 | $0.000467
+TOTAL |  | 64055 | 14720 | 78775 | $0.000547 | $0.018440
+reviewer> 

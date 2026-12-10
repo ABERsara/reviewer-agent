@@ -1,0 +1,99 @@
+# Test 16 — summary-export
+# command(s): review "C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\good.py" --task "verify" ; summary C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\reviewer-agent\logs\manual-tests\16-session-summary.txt
+# expected: session summary written to a text file
+# return code: 0  timed_out: False
+# new report(s): good-20261210-180903.md
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [INFO] Entering Node: intake...
+[INFO] Entering Node: scope_gate...
+[INFO] Entering Node: security_scan...
+[HITL] run_code — risk_level: low; files: ['C:\\Users\\User\\Desktop\\שונות\\חומרי לימוד שונות\\קורס AI\\REVIEWER_AGENT\\manual-tests\\good.py']; security_findings: []  Approve? [Y/N]:[INFO] Entering Node: approve_exec...
+[INFO] Entering Node: code_exec...
+[INFO] Entering Node: project_rules...
+[INFO] Entering Node: related_code...
+[INFO] Entering Node: task_fit...
+[INFO] Entering Node: draft_report...
+[INFO] Entering Node: evaluator...
+[HITL] save_report — target_path: C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\good.py; score: 4.0  Approve? [Y/N]:[INFO] Entering Node: approve_save...
+[INFO] Entering Node: save_report...
+## Summary
+The reviewed module is syntactically clean and passes linting, and its core logic behaves correctly for valid `list[int]` input (including empty lists, zero, and negative even numbers). However, the task is to verify the code, and the module contains no assertions, unit tests, or self-checks. The test runner collected no tests (return code 5), and the `__main__` block only demonstrates a single hardcoded case (`12`). The `list[int]` annotation also depends on Python 3.9+ semantics with no compatibility guard. Because verification evidence is missing, the change is not ready to merge as-is.
+
+## Verdict (Ready for PR / Needs changes)
+Needs changes
+
+## Findings
+- **Severity:** Medium  
+  **File:line:** reviewed_module.py:—  
+  **Issue:** The module has no assertions, unit tests, or self-check; the task is to verify, yet the test runner collected no tests (return code 5).  
+  **Why it matters:** Without automated checks, regressions and edge-case failures can go undetected, and the stated verification goal is not met.  
+  **Professional term:** Missing test coverage / absence of regression tests.  
+  **Suggested direction:** Add unit tests or doctests that cover valid input, empty lists, negative numbers, and invalid types; then confirm the test suite collects and runs them.
+
+- **Severity:** Medium  
+  **File:line:** reviewed_module.py:—  
+  **Issue:** The `__main__` block only exercises one hardcoded case (`12`) and does not verify edge cases such as empty input, negatives, or invalid types.  
+  **Why it matters:** A demonstration block is not a substitute for verification; ad-hoc execution does not prove correctness across the input domain.  
+  **Professional term:** Insufficient test coverage / ad-hoc verification.  
+  **Suggested direction:** Replace or supplement the `__main__` demo with explicit checks for the identified edge cases, or move those checks into a dedicated test module.
+
+- **Severity:** Low  
+  **File:line:** reviewed_module.py:—  
+  **Issue:** The `list[int]` annotation requires Python 3.9+ (PEP 585); there is no version guard or `from __future__ import annotations` for older interpreters.  
+  **Why it matters:** On Python versions below 3.9, the annotation may be unsupported or raise errors at definition time, reducing portability.  
+  **Professional term:** Version-dependent type hint / lack of forward compatibility.  
+  **Suggested direction:** Use `from __future__ import annotations` or `typing.List[int]` to support a broader range of interpreters.
+
+- **Severity:** Low  
+  **File:line:** reviewed_module.py:—  
+  **Issue:** The `list[int]` hint is not enforced at runtime; non-numeric elements only surface as a `TypeError` during the modulo operation.  
+  **Why it matters:** Callers encounter an unclear error deep inside the logic instead of a direct contract violation at the function boundary.  
+  **Professional term:** Missing runtime type validation / lack of defensive input checking.  
+  **Suggested direction:** Decide whether explicit boundary validation is needed, and if so, add a clear check that communicates the expected input contract.
+
+- **Severity:** Low  
+  **File:line:** reviewed_module.py:—  
+  **Issue:** Booleans are accepted because `bool` is a subclass of `int`; `False` adds `0` and `True` is skipped, which is semantically implicit.  
+  **Why it matters:** Implicit acceptance of booleans can mask caller mistakes and make the function’s behavior less obvious to readers.  
+  **Professional term:** Implicit boolean-to-int coercion / subtle type acceptance.  
+  **Suggested direction:** Determine whether booleans should be rejected or explicitly documented as accepted, then make that intention visible in the code or docs.
+
+## Project rules check
+No enforceable Python rules were supplied for this module. The only provided rule document (`notes.txt`) is not a Python file and defines no rules. No project-rule violations were identified.
+
+## Tests & lint
+- Syntax: OK — no errors.
+- Lint: OK — no warnings.
+- Tests: FAILED — no tests were collected or run (return code 5; stdout: “no tests ran in 0.01s”).
+- Runtime execution: OK — output was `12`, return code 0.
+
+## Terms to learn
+- Additive identity  
+- PEP 585 (built-in generic types such as `list[int]`)  
+- `from __future__ import annotations`  
+- Runtime type validation / defensive input checking  
+- Regression tests and test coverage  
+- `bool` is a subclass of `int` in Python  
+- Ad-hoc verification versus automated testing
+
+## Project context used
+Rule docs & headings retrieved (RAG):
+- notes.txt › (intro)
+
+Related code files (context, not reviewed): none.
+
+
+Verdict: Needs changes
+Evaluation score: 4.0
+Report saved to: reports\good-20261210-180903.md
+[COST] tokens and cost per node:
+node | model | in | out | total | actual cost | theoretical cost
+scope_gate | openai/gpt-4o-mini | 443 | 21 | 464 | $0.000079 | $0.000079
+task_fit | nvidia/nemotron-3.5-super-vl:free | 674 | 1423 | 2097 | $0.000000 | $0.000955
+draft_report | nvidia/nemotron-3.5-super-vl:free | 914 | 3617 | 4531 | $0.000000 | $0.002307
+evaluator | openai/gpt-4o-mini | 1222 | 36 | 1258 | $0.000205 | $0.000205
+TOTAL |  | 3253 | 5097 | 8350 | $0.000284 | $0.003546
+reviewer> Summary saved to: C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\reviewer-agent\logs\manual-tests\16-session-summary.txt
+reviewer> 
