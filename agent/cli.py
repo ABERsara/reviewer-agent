@@ -385,6 +385,12 @@ def make_on_event(
         if kind == "node":
             emit(f"[INFO] Entering Node: {payload}...")
             return None
+        if kind == "info":
+            emit(f"[INFO] {payload}")
+            return None
+        if kind == "warn":
+            emit(f"[WARN] {payload}")
+            return None
         if kind == "hitl":
             answer = ask(hitl_prompt_text(payload))
             return {"approved": _is_yes(answer)}

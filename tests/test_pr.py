@@ -31,10 +31,11 @@ class _FakeLLM:
         return _FakeMsg(self._content)
 
 
-# A new-format (house standard) Hebrew report, as the real LLM would now produce.
+# A new-format (house standard) Hebrew report, as the real LLM would now produce. The PR
+# flow injects the header (task/author/PR/source) deterministically, so the model's body
+# starts at the opening line and goes straight to the first section (no header lines).
 _REPORT = (
     "### דוח סקירת קוד\n\n"
-    "**משימה:** בדיקת חלוקה\n**כותבת:** מפתחת\n**PR:** feature/div\n\n"
     "## כיסוי דרישות\nאין\n\n"
     "## בעיות מפרט\nאין\n\n"
     "## ממצאי סקירת קוד\n"
@@ -142,6 +143,9 @@ def test_pr_review_happy_path(tmp_path, monkeypatch):
     assert "## ממצאי סקירת קוד" in result.report
     assert '<div dir="rtl">' in result.report  # Hebrew report is RTL-wrapped
     assert "## הקשר שנקרא" in result.report  # context trailer appended deterministically
+    # The header is injected deterministically (task/author/PR/requirements source).
+    assert "**כותבת:**" in result.report
+    assert "**מקור הדרישות:**" in result.report
     # Saved under .reviewer/reports and cost recorded.
     assert result.saved_path and result.saved_path.endswith(".md")
     assert result.usage and result.usage[0]["node"] == "pr_review"
@@ -242,3 +246,58 @@ def test_pr_review_bad_base_ref_raises(tmp_path, monkeypatch):
     _patch_llm(monkeypatch)
     with pytest.raises(InputError):
         pr.run_pr_review(repo, base="origin/does-not-exist", auto_approve=True)
+
+
+# ── header + merge-safety (deterministic, from gh facts) ──────────────────
+
+
+def test_header_block_uses_gh_facts_for_author_and_pr_line():
+    from agent import requirements
+
+    reqs = requirements.Requirements(
+        pr_number="31",
+        pr_url="https://github.com/o/r/pull/31",
+        pr_title="fix(schemas): remove by_alias",
+        pr_base="main",
+        pr_author="Sara Aber",
+        ticket_key="ABD-107",
+        jira_ok=True,
+        sources=["pr", "jira"],
+    )
+    header = pr._header_block("he", "do the thing", reqs, "ABD-107-branch")
+    assert "**כותבת:** Sara Aber" in header
+    assert "[#31](https://github.com/o/r/pull/31) — fix(schemas): remove by_alias → main" in header
+    assert "Jira ABD-107" in header  # requirements source names the fetched ticket
+
+
+def test_header_block_author_falls_back_to_not_specified():
+    from agent import requirements
+
+    reqs = requirements.Requirements()  # no gh PR → no author, no number
+    header = pr._header_block("he", "t", reqs, "feature/div")
+    assert "**כותבת:** לא צוין" in header
+    assert "**PR:** feature/div" in header  # falls back to the branch name
+
+
+def test_requirements_source_shows_jira_failure_reason():
+    from agent import requirements
+
+    reqs = requirements.Requirements(
+        ticket_key="ABD-107", jira_ok=False, jira_error="HTTP 404", sources=["pr"]
+    )
+    line = pr._requirements_source("he", reqs)
+    assert "Jira ABD-107" in line and "HTTP 404" in line  # failure is visible, not hidden
+
+
+def test_merge_safety_targets_real_base_in_hebrew(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path)  # has a local 'main'
+    # gh is not available in the test repo, so CI status is unavailable (that is fine).
+    text = pr._merge_safety(repo, "main", "main", "he")
+    assert "מול main" in text  # Hebrew, against the real target branch — not HEAD~N
+    assert "HEAD~" not in text
+
+
+def test_merge_safety_missing_target_is_reported_not_crashed(tmp_path):
+    repo = _make_repo(tmp_path)
+    text = pr._merge_safety(repo, "no-such-branch", None, "he")
+    assert "לא נמצא מקומית" in text  # target not found locally → stated, not a crash

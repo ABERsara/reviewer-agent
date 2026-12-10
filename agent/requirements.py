@@ -20,6 +20,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 # Jira issue keys look like ABC-123 / ABD-107. Require 2+ leading letters to avoid matching
 # things like "UTF-8" is still possible, so we only trust a key that the tracker confirms.
@@ -39,10 +40,16 @@ class Requirements:
     pr_body: str = ""
     pr_comments: list[str] = field(default_factory=list)
     commit_subjects: list[str] = field(default_factory=list)
+    pr_number: str = ""
+    pr_url: str = ""
+    pr_base: str = ""  # the PR's real target branch (baseRefName from gh)
+    pr_author: str = ""  # author.name, else author.login
     ticket_key: str | None = None
     jira_summary: str = ""
     jira_description: str = ""
     jira_comments: list[str] = field(default_factory=list)
+    jira_ok: bool = False  # True only when the ticket was actually fetched
+    jira_error: str = ""  # visible reason when a ticket key was found but not fetched
     sources: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -81,6 +88,12 @@ def gather(repo: str, branch: str, title_hint: str = "") -> Requirements:
         req.pr_body = str(pr.get("body", "") or "")
         req.pr_comments = _comment_texts(pr.get("comments", []))
         req.commit_subjects = _commit_subjects(pr.get("commits", []))
+        req.pr_number = str(pr.get("number", "") or "")
+        req.pr_url = str(pr.get("url", "") or "")
+        req.pr_base = str(pr.get("baseRefName", "") or "")
+        author = pr.get("author") or {}
+        if isinstance(author, dict):
+            req.pr_author = str(author.get("name") or author.get("login") or "")
 
     haystack = " ".join([branch or "", req.pr_title, title_hint, req.pr_body])
     req.ticket_key = _find_ticket_key(haystack)
@@ -96,7 +109,13 @@ def _gh_pr_json(repo: str) -> dict[str, Any] | None:
     """PR title/body/comments/commits via ``gh`` (None if gh missing or no PR)."""
     try:
         proc = subprocess.run(
-            ["gh", "pr", "view", "--json", "title,body,comments,commits"],
+            [
+                "gh",
+                "pr",
+                "view",
+                "--json",
+                "title,body,comments,commits,number,url,author,baseRefName",
+            ],
             cwd=repo,
             capture_output=True,
             text=True,
@@ -146,25 +165,45 @@ def _find_ticket_key(text: str) -> str | None:
 
 
 def _jira_creds() -> tuple[str, str, str] | None:
-    """(base_url, email, token) from the environment, or None if any is missing."""
+    """(site_root, email, token) from the environment, or None if any is missing.
+
+    The base is normalized to the site root (``scheme://host``) so it works even when the
+    user pastes a full board/project URL such as ``.../jira/software/projects/ABD/boards/1``
+    — otherwise the REST path is appended to the board URL and Jira returns HTML, not JSON.
+    """
     base = os.environ.get("JIRA_BASE_URL") or os.environ.get("JIRA_URL")
     email = os.environ.get("JIRA_EMAIL")
     token = os.environ.get("JIRA_API_TOKEN")
     if base and email and token:
-        return base.rstrip("/"), email, token
+        return _normalize_jira_base(base), email, token
     return None
 
 
+def _normalize_jira_base(base: str) -> str:
+    """Reduce any Jira URL to its site root (``https://your-site.atlassian.net``)."""
+    parts = urlsplit(base.strip())
+    if parts.scheme and parts.netloc:
+        return f"{parts.scheme}://{parts.netloc}"
+    return base.strip().rstrip("/")
+
+
 def _add_jira(req: Requirements) -> None:
-    """Fill the Jira fields on ``req`` from the ticket; record a note on any failure."""
+    """Fill the Jira fields on ``req`` from the ticket; record a VISIBLE reason on any failure.
+
+    A failure is never silent: ``req.jira_error`` holds a short human reason (missing
+    credentials, auth, not found, unreachable, or empty description) that the CLI prints and
+    the report shows in its requirements-source line.
+    """
     creds = _jira_creds()
     if creds is None:
-        req.notes.append(f"issue tracker not queried for {req.ticket_key} (no credentials in .env)")
+        req.jira_error = "no JIRA_BASE_URL / JIRA_EMAIL / JIRA_API_TOKEN in .env"
+        req.notes.append(f"issue tracker not queried for {req.ticket_key}: {req.jira_error}")
         return
     base, email, token = creds
-    issue = fetch_jira_issue(base, email, token, req.ticket_key or "")
+    issue, error = fetch_jira_issue_detailed(base, email, token, req.ticket_key or "")
     if issue is None:
-        req.notes.append(f"issue tracker {req.ticket_key}: not reachable or not found")
+        req.jira_error = error or "not reachable or not found"
+        req.notes.append(f"issue tracker {req.ticket_key}: {req.jira_error}")
         return
     fields = issue.get("fields", {}) if isinstance(issue, dict) else {}
     req.jira_summary = str(fields.get("summary", "") or "")
@@ -174,26 +213,52 @@ def _add_jira(req: Requirements) -> None:
         text = _adf_to_text((c or {}).get("body")).replace("\n", " ").strip()
         if text:
             req.jira_comments.append(text[:_MAX_COMMENT_CHARS])
+    if not req.jira_summary and not req.jira_description.strip():
+        # Reached the ticket but got no usable text — surface it rather than pretend success.
+        req.jira_error = "ticket fetched but summary/description were empty (check field parsing)"
+        req.notes.append(f"issue tracker {req.ticket_key}: {req.jira_error}")
+        return
+    req.jira_ok = True
     req.sources.append("jira")
 
 
-def fetch_jira_issue(base: str, email: str, token: str, key: str) -> dict[str, Any] | None:
-    """Fetch one Jira issue via REST v3 with Basic auth. None on any failure (never raises)."""
+def fetch_jira_issue_detailed(
+    base: str, email: str, token: str, key: str
+) -> tuple[dict[str, Any] | None, str]:
+    """Fetch one Jira issue via REST v3 (Basic auth). Returns ``(issue, error_reason)``.
+
+    Never raises. On success ``error_reason`` is ''. On failure ``issue`` is None and the
+    reason names the cause (auth, not found, network) so the caller can show it.
+    """
     if not key:
-        return None
-    url = f"{base}/rest/api/3/issue/{key}"
+        return None, "no ticket key"
+    url = f"{base}/rest/api/3/issue/{key}?fields=summary,description,comment"
     auth = base64.b64encode(f"{email}:{token}".encode()).decode("ascii")
-    req = urllib.request.Request(  # noqa: S310 - base URL comes from the user's own .env
+    request = urllib.request.Request(  # noqa: S310 - base URL comes from the user's own .env
         url, headers={"Authorization": f"Basic {auth}", "Accept": "application/json"}
     )
     try:
-        with urllib.request.urlopen(req, timeout=_JIRA_TIMEOUT) as resp:
+        with urllib.request.urlopen(request, timeout=_JIRA_TIMEOUT) as resp:
             if int(resp.status) != 200:
-                return None
+                return None, f"HTTP {resp.status} from {base}"
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            return data if isinstance(data, dict) else None
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-        return None
+            return (data, "") if isinstance(data, dict) else (None, "unexpected response shape")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return None, f"authentication failed (HTTP {exc.code}) — check JIRA_EMAIL / token"
+        if exc.code == 404:
+            return None, f"ticket {key} not found (HTTP 404) at {base}"
+        return None, f"HTTP {exc.code} from {base}"
+    except urllib.error.URLError as exc:
+        return None, f"could not reach {base} ({exc.reason})"
+    except (TimeoutError, ValueError, OSError) as exc:
+        return None, f"request failed ({type(exc).__name__}: {exc})"
+
+
+def fetch_jira_issue(base: str, email: str, token: str, key: str) -> dict[str, Any] | None:
+    """Back-compat wrapper: the issue dict, or None on any failure (reason discarded)."""
+    issue, _ = fetch_jira_issue_detailed(base, email, token, key)
+    return issue
 
 
 def _adf_to_text(node: Any) -> str:

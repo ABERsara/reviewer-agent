@@ -101,6 +101,7 @@ def run_pr_review(
 
     _node(on_event, "requirements")
     reqs = requirements.gather(root, branch, title_hint=resolved_task)
+    _emit_requirements_status(on_event, reqs, lang)
 
     py_abs = [c["abs"] for c in changed if c["ext"] == ".py" and os.path.isfile(c["abs"])]
 
@@ -122,7 +123,8 @@ def run_pr_review(
 
     _node(on_event, "pr_review")
     diff_text = _combined_diff(root, merge_base, changed)
-    merge_safety = _merge_safety(root, base_ref)
+    merge_safety = _merge_safety(root, reqs.pr_base, base_ref, lang)
+    header = _header_block(lang, resolved_task, reqs, branch)
     report, usage = _draft(
         resolved_task,
         branch,
@@ -138,6 +140,7 @@ def run_pr_review(
         diff_text,
         merge_safety,
         reqs.as_prompt_block(),
+        header,
         lang,
         model,
     )
@@ -494,6 +497,7 @@ def _draft(
     diff_text: str,
     merge_safety: str,
     requirements_block: str,
+    header: str,
     lang: str,
     model: str | None,
 ) -> tuple[str, list[dict[str, Any]]]:
@@ -539,30 +543,115 @@ def _draft(
 
     body = nodes._coerce_text(ai.content).rstrip()
     trailer = nodes._format_context_used(rules, related, lang)
-    report = report_format.finalize_report(body, lang, trailer)
+    report = report_format.finalize_report(body, lang, trailer, header=header)
     usage = [record_call("pr_review", model_id, ai).as_dict()]
     return report, usage
+
+
+# ── Deterministic header + requirements-source status ───────────────────────
+
+
+def _header_block(lang: str, task: str, reqs: requirements.Requirements, branch: str) -> str:
+    """Build the report header (task / author / PR / requirements source) from gh facts.
+
+    All four lines are deterministic — the LLM is told not to write a header — so the author
+    and PR identity come from ``gh``, never from the model.
+    """
+    t = prompts.tokens(lang)
+    author = reqs.pr_author.strip() or str(t["not_specified"])
+    if reqs.pr_number and reqs.pr_url:
+        title = reqs.pr_title.strip() or branch
+        base = reqs.pr_base.strip() or "?"
+        pr_line = f"[#{reqs.pr_number}]({reqs.pr_url}) — {title} → {base}"
+    else:
+        pr_line = branch
+    lines = [
+        f"{t['label_task']} {task}",
+        f"{t['label_author']} {author}",
+        f"{t['label_pr']} {pr_line}",
+        f"{t['label_req_source']} {_requirements_source(lang, reqs)}",
+    ]
+    return "  \n".join(lines)  # two trailing spaces = markdown hard line break
+
+
+def _requirements_source(lang: str, reqs: requirements.Requirements) -> str:
+    """One human line naming where the requirements came from, including Jira fetch status."""
+    t = prompts.tokens(lang)
+    parts: list[str] = []
+    if reqs.ticket_key:
+        if reqs.jira_ok:
+            parts.append(f"Jira {reqs.ticket_key}")
+        else:
+            reason = reqs.jira_error or "fetch failed"
+            parts.append(f"Jira {reqs.ticket_key} {t['src_jira_missing']}: {reason}")
+    if "pr" in reqs.sources:
+        parts.append(str(t["src_pr"]))
+    parts.append(str(t["src_task"]))
+    return ", ".join(parts)
+
+
+def _emit_requirements_status(
+    on_event: Callable[[str, Any], Any] | None,
+    reqs: requirements.Requirements,
+    lang: str,
+) -> None:
+    """Print the requirements source to the terminal; a Jira failure is a VISIBLE warning."""
+    if on_event is None:
+        return
+    on_event("info", f"Requirements source: {_requirements_source(lang, reqs)}")
+    if reqs.ticket_key and not reqs.jira_ok:
+        on_event("warn", f"Jira {reqs.ticket_key} not fetched: {reqs.jira_error or 'unknown'}")
 
 
 # ── Merge safety (conflict + CI) ───────────────────────────────────────────
 
 
-def _merge_safety(repo: str, base_ref: str | None) -> str:
-    """One text block of objective merge-safety facts: conflict vs base + CI status.
+def _t(lang: str, he: str, en: str) -> str:
+    """Pick the Hebrew or English string for a deterministic (non-LLM) merge-safety line."""
+    return he if report_format.normalize_lang(lang) == "he" else en
 
-    These are facts the report renders verbatim; the LLM never invents a CI result.
+
+def _merge_safety(repo: str, pr_base: str, fallback_base: str | None, lang: str) -> str:
+    """Objective merge-safety facts (conflict vs the PR's real target branch + CI status).
+
+    The conflict is checked against the PR's real target branch (``baseRefName`` from gh),
+    not the ``--base`` used only to compute the diff. These facts the report renders verbatim;
+    the LLM never invents a CI result. Rendered in ``lang``.
     """
-    if not base_ref:
-        return "Conflicts: not applicable (no base branch). CI: not applicable."
-    conflict = _conflict_line(repo, base_ref)
-    ci = _ci_line(repo)
-    return f"{conflict}\n{ci}"
+    display = (pr_base or fallback_base or "").removeprefix("origin/")
+    if not display:
+        return _t(
+            lang,
+            "קונפליקטים: לא רלוונטי (אין ענף יעד). CI: לא רלוונטי.",
+            "Conflicts: not applicable (no base branch). CI: not applicable.",
+        )
+    local_ref = _resolve_base_ref(repo, pr_base, fallback_base)
+    return f"{_conflict_line(repo, local_ref, display, lang)}\n{_ci_line(repo, lang)}"
 
 
-def _conflict_line(repo: str, base_ref: str) -> str:
-    """Report whether an in-memory merge of base into HEAD conflicts (git >= 2.38)."""
+def _resolve_base_ref(repo: str, pr_base: str, fallback_base: str | None) -> str | None:
+    """Resolve the PR's target branch name to a local ref for the conflict check."""
+    candidates: list[str] = []
+    if pr_base:
+        candidates += [pr_base, f"origin/{pr_base}"]
+    if fallback_base:
+        candidates.append(fallback_base)
+    for cand in candidates:
+        if _ref_exists(repo, cand):
+            return cand
+    return None
+
+
+def _conflict_line(repo: str, local_ref: str | None, display: str, lang: str) -> str:
+    """Report whether an in-memory merge of the target into HEAD conflicts (git >= 2.38)."""
+    if local_ref is None:
+        return _t(
+            lang,
+            f"קונפליקטים: לא ניתן לקבוע: ענף היעד {display} לא נמצא מקומית.",
+            f"Conflicts: could not determine — target branch {display} not found locally.",
+        )
     proc = subprocess.run(
-        ["git", "merge-tree", "--write-tree", "--name-only", base_ref, "HEAD"],
+        ["git", "merge-tree", "--write-tree", "--name-only", local_ref, "HEAD"],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -571,16 +660,23 @@ def _conflict_line(repo: str, base_ref: str) -> str:
         check=False,
     )
     if "usage: git merge-tree" in (proc.stderr or ""):
-        return f"Conflicts: could not determine (git too old) against {base_ref}."
+        return _t(
+            lang,
+            f"קונפליקטים: לא ניתן לקבוע (גרסת git ישנה) מול {display}.",
+            f"Conflicts: could not determine (git too old) against {display}.",
+        )
     if proc.returncode == 0:
-        return f"Conflicts: none against {base_ref}."
+        return _t(lang, f"קונפליקטים: אין מול {display}.", f"Conflicts: none against {display}.")
     files = [ln for ln in proc.stdout.splitlines()[1:] if ln.strip()][:10]
+    if lang == "he":
+        listed = (" בקבצים: " + ", ".join(files)) if files else ""
+        return f"קונפליקטים: הענף מתנגש עם {display}{listed}."
     listed = (" in: " + ", ".join(files)) if files else ""
-    return f"Conflicts: this branch conflicts with {base_ref}{listed}."
+    return f"Conflicts: this branch conflicts with {display}{listed}."
 
 
-def _ci_line(repo: str) -> str:
-    """Summarize CI from ``gh pr checks`` (unavailable if gh/PR is absent)."""
+def _ci_line(repo: str, lang: str) -> str:
+    """Summarize CI from ``gh pr checks`` (unavailable if gh/PR is absent), in ``lang``."""
     try:
         proc = subprocess.run(
             ["gh", "pr", "checks", "--json", "name,bucket"],
@@ -592,24 +688,44 @@ def _ci_line(repo: str) -> str:
             check=False,
         )
     except FileNotFoundError:
-        return "CI: status unavailable (gh not installed)."
+        return _t(
+            lang,
+            "CI: סטטוס לא זמין (gh לא מותקן).",
+            "CI: status unavailable (gh not installed).",
+        )
     if proc.returncode != 0 or not (proc.stdout or "").strip():
-        return "CI: status unavailable (no PR or no checks reported)."
+        return _t(
+            lang,
+            "CI: סטטוס לא זמין (אין PR או שלא דווחו בדיקות).",
+            "CI: status unavailable (no PR or no checks reported).",
+        )
     try:
         import json
 
         checks = json.loads(proc.stdout)
     except (json.JSONDecodeError, ValueError):
-        return "CI: status unavailable (could not read checks)."
+        return _t(
+            lang,
+            "CI: סטטוס לא זמין (לא ניתן לקרוא בדיקות).",
+            "CI: status unavailable (could not read checks).",
+        )
     if not checks:
-        return "CI: no checks reported."
+        return _t(lang, "CI: לא דווחו בדיקות.", "CI: no checks reported.")
     buckets = [str(c.get("bucket", "")).lower() for c in checks]
     failed = [c.get("name", "") for c in checks if str(c.get("bucket", "")).lower() == "fail"]
     if failed:
-        return f"CI: red — failing checks: {', '.join(failed)}."
+        return _t(
+            lang,
+            f"CI: אדום: בדיקות שנכשלו: {', '.join(failed)}.",
+            f"CI: red — failing checks: {', '.join(failed)}.",
+        )
     if "pending" in buckets:
-        return "CI: still running (not all checks finished)."
-    return "CI: green — all checks passed."
+        return _t(
+            lang,
+            "CI: עדיין רץ (לא כל הבדיקות הסתיימו).",
+            "CI: still running (not all checks finished).",
+        )
+    return _t(lang, "CI: ירוק: כל הבדיקות עברו.", "CI: green — all checks passed.")
 
 
 # ── Saving ───────────────────────────────────────────────────────────────

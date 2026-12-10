@@ -64,25 +64,33 @@ def test_gather_with_tracker_when_key_and_creds_present(monkeypatch):
     monkeypatch.setattr(rq, "_jira_creds", lambda: ("https://x.atlassian.net", "e@x", "tok"))
     monkeypatch.setattr(
         rq,
-        "fetch_jira_issue",
-        lambda base, email, token, key: {
-            "fields": {
-                "summary": "Add login",
-                "description": {
-                    "type": "doc",
-                    "content": [
-                        {"type": "paragraph", "content": [{"type": "text", "text": "AC: login"}]}
-                    ],
-                },
-                "comment": {"comments": [{"body": "QA: check empty password"}]},
-            }
-        },
+        "fetch_jira_issue_detailed",
+        lambda base, email, token, key: (
+            {
+                "fields": {
+                    "summary": "Add login",
+                    "description": {
+                        "type": "doc",
+                        "content": [
+                            {
+                                "type": "paragraph",
+                                "content": [{"type": "text", "text": "AC: login"}],
+                            }
+                        ],
+                    },
+                    "comment": {"comments": [{"body": "QA: check empty password"}]},
+                }
+            },
+            "",
+        ),
     )
 
     req = rq.gather("/repo", "feature/ABD-107-login")
 
     assert req.ticket_key == "ABD-107"
     assert "jira" in req.sources
+    assert req.jira_ok is True
+    assert req.jira_error == ""
     assert req.jira_summary == "Add login"
     assert "AC: login" in req.jira_description
     assert req.jira_comments == ["QA: check empty password"]
@@ -99,8 +107,36 @@ def test_gather_notes_when_key_but_no_creds(monkeypatch):
 
     assert req.ticket_key == "ABD-107"
     assert "jira" not in req.sources
-    assert any("no credentials" in n for n in req.notes)
+    assert req.jira_ok is False
+    assert "JIRA_BASE_URL" in req.jira_error  # visible reason, not silent
+    assert any("JIRA_BASE_URL" in n for n in req.notes)
+
+
+def test_gather_surfaces_jira_fetch_failure_reason(monkeypatch):
+    monkeypatch.setattr(
+        rq, "_gh_pr_json", lambda repo: {"title": "ABD-107 add login", "body": "", "commits": []}
+    )
+    monkeypatch.setattr(rq, "_jira_creds", lambda: ("https://x.atlassian.net", "e@x", "tok"))
+    monkeypatch.setattr(
+        rq,
+        "fetch_jira_issue_detailed",
+        lambda base, email, token, key: (None, "ticket ABD-107 not found (HTTP 404)"),
+    )
+
+    req = rq.gather("/repo", "feature/ABD-107-login")
+
+    assert req.jira_ok is False
+    assert "404" in req.jira_error
+    assert "jira" not in req.sources
+
+
+def test_normalize_jira_base_reduces_board_url_to_site_root():
+    board = "https://anu.atlassian.net/jira/software/projects/ABD/boards/1"
+    assert rq._normalize_jira_base(board) == "https://anu.atlassian.net"
+    assert rq._normalize_jira_base("https://anu.atlassian.net/") == "https://anu.atlassian.net"
 
 
 def test_fetch_jira_issue_empty_key_is_none():
     assert rq.fetch_jira_issue("https://x", "e", "t", "") is None
+    issue, error = rq.fetch_jira_issue_detailed("https://x", "e", "t", "")
+    assert issue is None and "no ticket key" in error

@@ -23,6 +23,11 @@ REPORT_TOKENS: dict[str, dict[str, object]] = {
         "label_author": "**כותבת:**",
         "label_pr": "**PR:**",
         "label_file": "**קובץ:**",
+        "label_req_source": "**מקור הדרישות:**",
+        "not_specified": "לא צוין",
+        "src_pr": "תיאור PR",
+        "src_task": "הגדרת המשימה",
+        "src_jira_missing": "(לא נשלף)",
         "sections": [
             "## כיסוי דרישות",
             "## בעיות מפרט",
@@ -52,6 +57,11 @@ REPORT_TOKENS: dict[str, dict[str, object]] = {
         "label_author": "**Author:**",
         "label_pr": "**PR:**",
         "label_file": "**File:**",
+        "label_req_source": "**Requirements source:**",
+        "not_specified": "not specified",
+        "src_pr": "PR description",
+        "src_task": "task",
+        "src_jira_missing": "(not fetched)",
         "sections": [
             "## Requirements Coverage",
             "## Spec Issues",
@@ -102,10 +112,20 @@ def standard_report_system(lang: str, is_pr: bool) -> str:
     t = tokens(lang)
     sections = "\n".join(str(s) for s in t["sections"])  # type: ignore[arg-type]
     lang_word = "Hebrew" if lang == "he" else "English"
-    header_line = (
-        f"{t['label_task']} <task>  /  {t['label_author']} <the developer>  /  "
-        f"{t['label_pr'] if is_pr else t['label_file']} <pr or file>"
-    )
+    if is_pr:
+        # The PR header (task / author / PR / requirements source) is built from gh facts
+        # and injected deterministically, so the model must not write it itself.
+        header_rule = (
+            "- Do NOT write any header/metadata lines (task, author, PR, requirements source): "
+            "they are inserted automatically right below the opening line. After the opening "
+            "line, go straight to the first section.\n"
+        )
+    else:
+        header_line = (
+            f"{t['label_task']} <task>  /  {t['label_author']} <the developer>  /  "
+            f"{t['label_file']} <file>"
+        )
+        header_rule = f"- Then a header block, one line each: {header_line}\n"
     pr_clause = (
         "You are given the git DIFF of a branch against its base (unified '@@' hunks with a "
         "few context lines). Review ONLY the changed lines (lines the diff adds or modifies); "
@@ -128,7 +148,7 @@ def standard_report_system(lang: str, is_pr: bool) -> str:
         "not code.\n"
         "\nFollow this house standard EXACTLY (docs/REVIEW_STANDARD.md):\n"
         f"- Open with this exact line: {t['opening']}\n"
-        f"- Then a header block, one line each: {header_line}\n"
+        f"{header_rule}"
         "- Then these sections, in THIS order, each ALWAYS present (write the empty-state "
         f"line '{t['empty']}' when a section has nothing):\n{sections}\n"
         f"- Requirements coverage: one line per acceptance criterion, each labelled {cov}.\n"
@@ -147,14 +167,20 @@ def standard_report_system(lang: str, is_pr: bool) -> str:
         "- Learning points: 3 to 5 items. Each is a short explanation, a tiny GENERAL example (not "
         "the developer's code), and ONE link. Use ONLY a URL from this allowlist (a non-listed URL "
         f"will be removed):\n{resources.resources_block()}\n"
-        "- Overall assessment: optional ONE concrete praise line about a specific thing in this "
-        "work (never about the person; omit if there is nothing concrete), "
-        f"then exactly one verdict line, one of: {ver}.\n"
+        "- Overall assessment: first assess, in one line, the quality of the PR DESCRIPTION "
+        "itself — does it explain the change accurately and completely, or is it thin/"
+        "misleading? Then an OPTIONAL single concrete praise line about a specific thing in the "
+        "work or in the PR description (never about the person; give it ONLY when there is "
+        "something concrete, otherwise omit it). "
+        f"Then exactly one verdict line, one of: {ver}.\n"
         "\nHard rules: ZERO emoji anywhere (severity/status are bracketed text only). "
         + (
             "No em dash and no ' - ' separator in Hebrew prose (use a colon). Keep Hebrew prose "
             "lines pure Hebrew; a needed English technical term is wrapped in single backticks as "
-            "ONE token; paths go on their own `file:` line.\n"
+            "ONE token; paths go on their own `file:` line. Address the developer throughout in "
+            "Hebrew FEMININE (she): every imperative in the feminine form (הריצי, ודאי, בדקי, "
+            "הסירי, הוסיפי, עטפי, השתמשי, הגדירי), NEVER the masculine form (הרץ, ודא, בדוק, הסר). "
+            "Write correct, properly spelled Hebrew.\n"
             if lang == "he"
             else "Keep paths on their own `file:` line.\n"
         )
