@@ -4,7 +4,8 @@ Loads the environment in ``main()`` (never at import), shows a banner, and runs
 the command loop: ``review``, ``help``/``?``, ``models``, ``summary``, ``exit``.
 It streams node-entry lines, drives HITL prompts, prints a per-node cost table,
 and turns every failure into one readable ``[ERROR] …`` line (full traceback
-only with ``--debug``). User-facing text is in Hebrew (the UI language).
+only with ``--debug``). All user-facing output is in English; a Hebrew task
+description is still accepted as input.
 """
 
 from __future__ import annotations
@@ -24,30 +25,30 @@ from agent.errors import InputError, ReviewerError
 from agent.runner import run_review, run_scope_check
 
 BANNER = (
-    "Reviewer Agent — סוקר קוד Python (סקירה בלבד, לא כותב קוד במקומך).\n"
-    "הקלידי 'help' לרשימת הפקודות. MCP אינו בשימוש בגרסה זו."
+    "Reviewer Agent — Python code reviewer (review only; does not write the code for you).\n"
+    "Type 'help' for the list of commands. MCP is not used in this version."
 )
 
 PROMPT = "reviewer> "
 
-MISSING_KEY_MSG = "[ERROR] חסר OPENROUTER_API_KEY — הוסיפי אותו ל-.env (ראי .env.example)."
+MISSING_KEY_MSG = "[ERROR] OPENROUTER_API_KEY is missing — add it to .env (see .env.example)."
 
-INPUT_ENDED_MSG = "[INFO] הקלט הסתיים — יוצא."
+INPUT_ENDED_MSG = "[INFO] Input ended — exiting."
 
-HELP_TEXT = """פקודות זמינות:
-  review <נתיב> [--task "תיאור" | --task-file <נתיב>] [--model <id>]
-                                     סקירה מלאה של קובץ/תיקיית Python
-  help | ?                           עזרה זו
-  models                             המודלים המוגדרים (ברירת מחדל / בתשלום / שופט)
-  summary [נתיב]                     ייצוא סיכום הסשן (לקובץ אם ניתן נתיב)
-  exit | quit                        יציאה
+HELP_TEXT = """Available commands:
+  review <path> [--task "<text>" | --task-file <path>] [--model <id>]
+                                     Full review of a Python file/folder
+  help | ?                           This help
+  models                             The configured models (default / paid / judge)
+  summary [path]                     Export a session summary (to a file if a path is given)
+  exit | quit                        Leave
 
-דוגמאות:
-  review C:\\code\\app.py --task "לוודא תקינות הוולידציה"
+Examples:
+  review C:\\code\\app.py --task "check the validation is correct"
   review ./src --task-file task.txt --model openai/gpt-4o-mini
-  טקסט חופשי (למשל נתיב בלבד) ייחשב כבקשת סקירה; בקשה מחוץ לתחום תידחה.
+  Free text (e.g. just a path) is treated as a review request; an out-of-scope request is refused.
 
-הערה: MCP אינו בשימוש בגרסה זו."""
+Note: MCP is not used in this version."""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -183,8 +184,9 @@ def _refuse_free_text(text: str, debug: bool) -> None:
         return
     if in_scope:
         # A review-ish request, but no file path was given.
-        reason = "לא צורף נתיב לקובץ ‎.py‎ לסקירה."
-    print(prompts.REFUSE_MESSAGE.format(reason=reason or "הבקשה אינה סקירת קוד פייתון."))
+        reason = "No path to a .py file was provided for review."
+    fallback = "The request is not a Python code review."
+    print(prompts.REFUSE_MESSAGE.format(reason=reason or fallback))
 
 
 def parse_review_args(rest: str) -> tuple[str, str, str | None]:
@@ -220,7 +222,7 @@ def parse_review_args(rest: str) -> tuple[str, str, str | None]:
             i += 1  # ignore stray extra tokens
 
     if path is None:
-        raise InputError("חסר נתיב לקובץ/תיקייה — השתמשי ב: review <נתיב> [--task ...]")
+        raise InputError("Missing path to a file/folder — use: review <path> [--task ...]")
     if task is None and task_file is not None:
         task = _read_task_file(task_file)
     return path, task or "", model
@@ -228,7 +230,7 @@ def parse_review_args(rest: str) -> tuple[str, str, str | None]:
 
 def _flag_value(tokens: list[str], i: int, flag: str) -> str:
     if i + 1 >= len(tokens):
-        raise InputError(f"חסר ערך עבור {flag} — ספקי ערך אחרי הדגל")
+        raise InputError(f"Missing value for {flag} — provide a value after the flag")
     return tokens[i + 1]
 
 
@@ -236,7 +238,9 @@ def _read_task_file(task_file: str) -> str:
     try:
         return Path(task_file).read_text(encoding="utf-8").strip()
     except OSError as exc:
-        raise InputError(f"לא ניתן לקרוא את קובץ המשימה '{task_file}' — ודאי שהנתיב קיים") from exc
+        raise InputError(
+            f"Cannot read task file '{task_file}' — make sure the path exists"
+        ) from exc
 
 
 def _unquote(token: str) -> str:
@@ -292,7 +296,7 @@ def _shorten(value: Any, limit: int = 120) -> str:
 
 
 def _is_yes(answer: str) -> bool:
-    return answer.strip().lower() in ("y", "yes", "כ", "כן")
+    return answer.strip().lower() in ("y", "yes")
 
 
 # ── output rendering ─────────────────────────────────────────────────────
@@ -301,23 +305,23 @@ def _is_yes(answer: str) -> bool:
 def _render_result(result: Any) -> None:
     """Print a refusal or the full report, then the per-node cost table."""
     if not result.in_scope:
-        print(result.refused_reason or "הבקשה אינה בתחום הסקירה (סקירת קוד Python בלבד).")
+        print(result.refused_reason or "The request is out of scope (Python code review only).")
     else:
         if result.report:
             print(result.report)
         if result.verdict:
-            print(f"\nפסיקה: {result.verdict}")
+            print(f"\nVerdict: {result.verdict}")
         if result.score is not None:
-            print(f"ציון הערכה: {result.score}")
+            print(f"Evaluation score: {result.score}")
         if result.saved_path:
-            print(f"הדוח נשמר אל: {result.saved_path}")
+            print(f"Report saved to: {result.saved_path}")
     if result.usage:
         print(render_cost_table(result.usage))
 
 
 def render_cost_table(usage: list[dict[str, Any]]) -> str:
     """Render tokens and cost per node plus a total row (actual and theoretical)."""
-    header = ["שלב", "מודל", "קלט", "פלט", 'סה"כ', "עלות בפועל", "עלות תאורטית"]
+    header = ["node", "model", "in", "out", "total", "actual cost", "theoretical cost"]
     rows = [" | ".join(header)]
     tot_p = tot_c = tot_t = 0
     tot_cost = tot_theo = 0.0
@@ -347,26 +351,37 @@ def render_cost_table(usage: list[dict[str, Any]]) -> str:
         )
     rows.append(
         " | ".join(
-            ['סה"כ', "", str(tot_p), str(tot_c), str(tot_t), f"${tot_cost:.6f}", f"${tot_theo:.6f}"]
+            [
+                "TOTAL",
+                "",
+                str(tot_p),
+                str(tot_c),
+                str(tot_t),
+                f"${tot_cost:.6f}",
+                f"${tot_theo:.6f}",
+            ]
         )
     )
-    return "[עלויות] טוקנים ועלות לפי שלב:\n" + "\n".join(rows)
+    return "[COST] tokens and cost per node:\n" + "\n".join(rows)
 
 
 def _models_text() -> str:
     return (
-        "מודלים מוגדרים:\n"
-        f"  ברירת מחדל (חינמי): {config.DEFAULT_MODEL}\n"
-        f"  בתשלום (evals):     {config.PAID_MODEL}\n"
-        f"  שופט (קבוע):        {config.JUDGE_MODEL}"
+        "Configured models:\n"
+        f"  default (free): {config.DEFAULT_MODEL}\n"
+        f"  paid (evals):   {config.PAID_MODEL}\n"
+        f"  judge (fixed):  {config.JUDGE_MODEL}"
     )
 
 
 def format_error(exc: Exception) -> str:
-    """One readable Hebrew line. Our own errors already say what + what-to-do."""
+    """One readable line. Our own errors already say what + what-to-do."""
     if isinstance(exc, ReviewerError):
         return f"[ERROR] {exc}"
-    return f"[ERROR] אירעה שגיאה בלתי צפויה — {type(exc).__name__}: {exc} (הריצי עם --debug לפרטים)"
+    return (
+        f"[ERROR] An unexpected error occurred — {type(exc).__name__}: {exc} "
+        "(run with --debug for details)"
+    )
 
 
 # ── summary (bonus) ──────────────────────────────────────────────────────
@@ -387,16 +402,16 @@ def _session_entry(path: str, result: Any) -> dict[str, Any]:
 def build_session_summary(session: list[dict[str, Any]]) -> str:
     """Build a plain-text summary of every review run this session."""
     if not session:
-        return "אין סקירות בסשן זה עדיין."
-    lines = [f"סיכום הסשן ({len(session)} סקירות):"]
+        return "No reviews in this session yet."
+    lines = [f"Session summary ({len(session)} reviews):"]
     for idx, entry in enumerate(session, start=1):
         if not entry["in_scope"]:
-            lines.append(f"{idx}. {entry['path']} — נדחתה (מחוץ לתחום)")
+            lines.append(f"{idx}. {entry['path']} — refused (out of scope)")
             continue
         lines.append(
-            f"{idx}. {entry['path']} — פסיקה: {entry['verdict'] or 'לא זמינה'}, "
-            f"ציון: {entry['score'] if entry['score'] is not None else 'לא זמין'}, "
-            f"עלות תאורטית: ${entry['theoretical']:.6f}"
+            f"{idx}. {entry['path']} — verdict: {entry['verdict'] or 'n/a'}, "
+            f"score: {entry['score'] if entry['score'] is not None else 'n/a'}, "
+            f"theoretical cost: ${entry['theoretical']:.6f}"
         )
     return "\n".join(lines)
 
@@ -409,9 +424,9 @@ def _run_summary(path: str | None, session: list[dict[str, Any]]) -> None:
     try:
         Path(path).write_text(text + "\n", encoding="utf-8")
     except OSError as exc:
-        print(format_error(InputError(f"לא ניתן לכתוב את הסיכום ל-'{path}' — {exc}")))
+        print(format_error(InputError(f"Cannot write the summary to '{path}' — {exc}")))
         return
-    print(f"הסיכום נשמר אל: {path}")
+    print(f"Summary saved to: {path}")
 
 
 if __name__ == "__main__":

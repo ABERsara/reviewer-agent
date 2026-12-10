@@ -273,7 +273,7 @@ def run_tests(target_path: str, timeout: int) -> dict[str, Any]:
     """
     python = _resolve_system_python()
     if python is None:
-        return {"status": "skipped", "reason": "לא נמצא מפרש Python להרצת הטסטים"}
+        return {"status": "skipped", "reason": "No Python interpreter found to run the tests"}
     with tempfile.TemporaryDirectory() as tmp:
         copied = _copy_target(target_path, tmp)
         return _run_in_subprocess([*python, "-m", "pytest", "-q", copied], cwd=tmp, timeout=timeout)
@@ -288,9 +288,12 @@ def run_code(target_path: str, timeout: int) -> dict[str, Any]:
     """
     python = _resolve_system_python()
     if python is None:
-        return {"status": "skipped", "reason": "לא נמצא מפרש Python להרצת הקוד"}
+        return {"status": "skipped", "reason": "No Python interpreter found to run the code"}
     if Path(target_path).is_dir():
-        return {"status": "skipped", "reason": "נתיב הוא תיקייה — אין מודול כניסה יחיד להרצה"}
+        return {
+            "status": "skipped",
+            "reason": "Path is a directory — no single entry module to run",
+        }
     with tempfile.TemporaryDirectory() as tmp:
         copied = _copy_target(target_path, tmp)
         return _run_in_subprocess([*python, copied], cwd=tmp, timeout=timeout)

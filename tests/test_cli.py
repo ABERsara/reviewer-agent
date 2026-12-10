@@ -100,8 +100,8 @@ def test_on_event_node_prints_entering_line():
 
 
 def test_format_error_reviewer_error_is_one_line():
-    line = cli.format_error(ConfigError("חסר מפתח — הוסיפי אותו ל-.env"))
-    assert line == "[ERROR] חסר מפתח — הוסיפי אותו ל-.env"
+    line = cli.format_error(ConfigError("key is missing — add it to .env"))
+    assert line == "[ERROR] key is missing — add it to .env"
     assert "\n" not in line
 
 
@@ -138,7 +138,7 @@ def test_render_cost_table_has_rows_and_total():
     table = cli.render_cost_table(usage)
     assert "scope_gate" in table
     assert "task_fit" in table
-    assert 'סה"כ' in table
+    assert "TOTAL" in table
     assert "370" in table  # total tokens
     assert "$0.000300" in table  # total theoretical cost
 
@@ -150,7 +150,7 @@ def test_dispatch_help(capsys):
     assert cli._dispatch("help", [], debug=False) is True
     out = capsys.readouterr().out
     assert "review" in out
-    assert "MCP אינו בשימוש" in out
+    assert "MCP is not used" in out
 
 
 def test_dispatch_models(capsys):
@@ -212,9 +212,9 @@ def test_free_text_non_path_is_refused_via_scope_gate(monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "run_review", fake_run_review)
     monkeypatch.setattr(cli, "run_scope_check", lambda text, model=None: (False, "general chat"))
-    cli._dispatch("מה בירת צרפת?", [], debug=False)
+    cli._dispatch("מה בירת צרפת?", [], debug=False)  # Hebrew input is still accepted
     out = capsys.readouterr().out
-    assert "מצטער" in out  # polite refusal (role statement)
+    assert "Sorry" in out  # polite refusal (role statement)
     assert "general chat" in out  # the scope reason
     assert "Path does not exist" not in out
 
@@ -224,8 +224,8 @@ def test_free_text_review_request_without_file_refused(monkeypatch, capsys):
     monkeypatch.setattr(cli, "run_scope_check", lambda text, model=None: (True, ""))
     cli._dispatch("please review my code", [], debug=False)
     out = capsys.readouterr().out
-    assert "מצטער" in out
-    assert "נתיב" in out  # "send a path to a .py file"
+    assert "Sorry" in out
+    assert ".py" in out  # "send a path to a .py file"
 
 
 def test_run_review_command_reraises_eof(monkeypatch):
@@ -240,7 +240,7 @@ def test_run_review_command_reraises_eof(monkeypatch):
 
 def test_review_error_does_not_crash_and_prints_error(monkeypatch, capsys):
     def boom(path, task, model=None, on_event=None):
-        raise ConfigError("חסר מפתח — הוסיפי אותו ל-.env")
+        raise ConfigError("key is missing — add it to .env")
 
     monkeypatch.setattr(cli, "run_review", boom)
     # The REPL must continue (returns True) even when the review failed.
@@ -252,17 +252,17 @@ def test_refusal_is_rendered(monkeypatch, capsys):
     monkeypatch.setattr(
         cli,
         "run_review",
-        lambda *a, **k: _result(in_scope=False, refused_reason="לא בתחום", report=""),
+        lambda *a, **k: _result(in_scope=False, refused_reason="out of scope", report=""),
     )
     cli._dispatch("review note.txt", [], debug=False)
-    assert "לא בתחום" in capsys.readouterr().out
+    assert "out of scope" in capsys.readouterr().out
 
 
 # ── summary (bonus) ──────────────────────────────────────────────────────
 
 
 def test_build_session_summary_empty():
-    assert "אין סקירות" in cli.build_session_summary([])
+    assert "No reviews" in cli.build_session_summary([])
 
 
 def test_summary_writes_file(tmp_path, capsys):
@@ -281,7 +281,7 @@ def test_summary_writes_file(tmp_path, capsys):
     cli._run_summary(str(out_file), session)
     assert out_file.is_file()
     assert "Ready for PR" in out_file.read_text(encoding="utf-8")
-    assert "נשמר" in capsys.readouterr().out
+    assert "saved to" in capsys.readouterr().out
 
 
 def test_main_prints_banner_without_crashing(monkeypatch, capsys):

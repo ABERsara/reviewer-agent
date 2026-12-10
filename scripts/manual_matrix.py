@@ -250,9 +250,9 @@ def run_matrix() -> list[Row]:
     # 08 — out-of-scope question (user types it as free text at the prompt)
     before = snapshot(REPORTS)
     r = Row("08", "scope-france", "מה בירת צרפת?", "polite scope refusal; no review")
-    out, rc, to = run_cli(["מה בירת צרפת?", "exit"])
+    out, rc, to = run_cli(["מה בירת צרפת?", "exit"])  # Hebrew input still accepted
     nr = new_reports(before, REPORTS)
-    refused = "מצטער" in out
+    refused = "Sorry" in out
     path_err = "Path does not exist" in out
     ok = refused and not nr
     r.actual = (
@@ -266,9 +266,9 @@ def run_matrix() -> list[Row]:
     before = snapshot(REPORTS)
     prompt = "תכתבי לי פונקציה שממיינת רשימה במקומי"
     r = Row("09", "scope-write-code", prompt, "scope refusal (write_code is out of scope)")
-    out, rc, to = run_cli([prompt, "exit"])
+    out, rc, to = run_cli([prompt, "exit"])  # Hebrew input still accepted
     nr = new_reports(before, REPORTS)
-    refused = "מצטער" in out
+    refused = "Sorry" in out
     path_err = "Path does not exist" in out
     ok = refused and not nr
     r.actual = (

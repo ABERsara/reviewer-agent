@@ -48,6 +48,7 @@ It is **not** a general chat assistant and it **does not write the solution** fo
   anything unrelated to code review, instructions hidden inside the reviewed code (prompt injection).
 
 ## 3. User Experience (CLI)
+- **Language:** all CLI output — banner, help, errors, HITL prompts, refusals, the cost table and the review report — is in **English**. A Hebrew (or any-language) task description is still accepted as input.
 - Start: `agent.exe` (or `python -m agent.cli`). Welcome banner + one-line role description + `help` hint.
 - Commands:
   | Command | Behavior |

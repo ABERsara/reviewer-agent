@@ -244,8 +244,10 @@ def _is_ai_message(message: Any) -> bool:
 def _map_key_error(exc: KeyError) -> ReviewerError:
     """A missing environment key (e.g. the API key) becomes a ``ConfigError``."""
     if "OPENROUTER_API_KEY" in str(exc):
-        return ConfigError("חסר OPENROUTER_API_KEY — הוסיפי אותו לקובץ .env (ראי .env.example)")
-    return LLMError(f"שגיאה בלתי צפויה בהרצת הסקירה — {exc}")
+        return ConfigError(
+            "OPENROUTER_API_KEY is missing — add it to your .env file (see .env.example)"
+        )
+    return LLMError(f"Unexpected error while running the review — {exc}")
 
 
 def _map_provider_error(exc: Exception) -> ReviewerError:
@@ -253,15 +255,13 @@ def _map_provider_error(exc: Exception) -> ReviewerError:
     status = _status_code(exc)
     if status == 401:
         return ConfigError(
-            "מפתח OPENROUTER_API_KEY נדחה (401) — ודאי שהמפתח נכון ובתוקף בקובץ .env"
+            "OPENROUTER_API_KEY was rejected (401) — check the key is correct and valid in .env"
         )
     if status == 402:
-        return LLMError(
-            "אין יתרת קרדיט ב-OpenRouter (402) — טעני יתרה או בחרי מודל חינמי עם --model"
-        )
+        return LLMError("No OpenRouter credit (402) — add credit or pick a free model with --model")
     if status == 429:
-        return LLMError("עברת את מגבלת הקצב של OpenRouter (429) — המתיני מעט ונסי שוב")
-    return LLMError(f"קריאת ה-LLM נכשלה — {exc}")
+        return LLMError("OpenRouter rate limit exceeded (429) — wait a moment and try again")
+    return LLMError(f"The LLM call failed — {exc}")
 
 
 def _status_code(exc: Exception) -> int | None:
