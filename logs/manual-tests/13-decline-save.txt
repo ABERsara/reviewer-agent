@@ -1,0 +1,65 @@
+# Test 13 — decline-save
+# command(s): review "C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\good.py" --task "verify sum_even"
+# expected: reaches save prompt; declined; NO report file
+# return code: 0  timed_out: False
+# new report(s): (none)
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [INFO] Entering Node: intake...
+[INFO] Entering Node: scope_gate...
+[INFO] Entering Node: security_scan...
+[HITL] run_code — risk_level: low; files: ['C:\\Users\\User\\Desktop\\שונות\\חומרי לימוד שונות\\קורס AI\\REVIEWER_AGENT\\manual-tests\\good.py']; security_findings: []  Approve? [Y/N]:[INFO] Entering Node: approve_exec...
+[INFO] Entering Node: code_exec...
+[INFO] Entering Node: project_rules...
+[INFO] Entering Node: related_code...
+[INFO] Entering Node: task_fit...
+[INFO] Entering Node: draft_report...
+[INFO] Entering Node: evaluator...
+[HITL] save_report — target_path: C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\good.py; score: 4.0  Approve? [Y/N]:[INFO] Entering Node: approve_save...
+## Summary
+The `sum_even` implementation in `good.py` is logically correct: it filters even values with a generator expression and accumulates them with `sum()`. Empty lists return `0`, and negative even integers are handled correctly by Python’s modulo semantics. Syntax and lint checks pass, and the manual smoke test prints `12`. However, no automated tests were executed (“no tests ran”), and there is no runtime input validation beyond the static `list[int]` type hint.
+
+## Verdict (Ready for PR / Needs changes)
+Needs changes
+
+## Findings
+- Severity: Low | File: `good.py:sum_even` | Issue: No runtime validation of argument type or element types; non-iterable input or non-`int` items raise an unhandled `TypeError`. | Why it matters: Type hints are not enforced at runtime, so invalid input fails with a raw exception instead of a clear, actionable error. | Professional term: Type safety / defensive programming / runtime type validation. | Suggested direction: Document expected inputs or add explicit input checks before processing.
+- Severity: Medium | File: `good.py:__main__` | Issue: The `__main__` block is only a manual smoke test; there is no automated test suite, and the test run reported “no tests ran.” | Why it matters: Without tests, edge cases such as empty lists, zeros, negative evens, and mixed parity are not guarded against regressions. | Professional term: Test coverage / automated verification / regression testing. | Suggested direction: Add unit tests covering typical and edge-case inputs.
+
+## Project rules check
+The only stated project rule concerns `notes.txt` not being a Python file. `good.py` is a Python file and violates no stated rules. No project rule violations were found.
+
+## Tests & lint
+- Syntax: Passed — no errors.
+- Lint: Passed — no warnings.
+- Tests: Failed — status “no tests ran”; return code 5. The smoke test under `if __name__ == "__main__"` printed `12`, but this is not a verification suite. Missing coverage for empty list, zeros, negative evens, and mixed parity.
+
+## Terms to learn
+- Generator expression
+- Additive identity (`sum()` of an empty iterable returns `0`)
+- Modulo behavior with negative operands (`-2 % 2 == 0`)
+- Type hint vs. runtime type enforcement
+- `TypeError`
+- Defensive programming
+- Unit testing and test coverage
+- Smoke test vs. automated test suite
+- Regression testing
+
+## Project context used
+Rule docs & headings retrieved (RAG):
+- notes.txt › (intro)
+
+Related code files (context, not reviewed): none.
+
+
+Verdict: Needs changes
+Evaluation score: 4.0
+[COST] tokens and cost per node:
+node | model | in | out | total | actual cost | theoretical cost
+scope_gate | openai/gpt-4o-mini | 447 | 21 | 468 | $0.000080 | $0.000080
+task_fit | nvidia/nemotron-3.5-super-vl:free | 677 | 1551 | 2228 | $0.000000 | $0.001032
+draft_report | nvidia/nemotron-3.5-super-vl:free | 867 | 3287 | 4154 | $0.000000 | $0.002102
+evaluator | openai/gpt-4o-mini | 739 | 40 | 779 | $0.000135 | $0.000135
+TOTAL |  | 2730 | 4899 | 7629 | $0.000215 | $0.003349
+reviewer> 

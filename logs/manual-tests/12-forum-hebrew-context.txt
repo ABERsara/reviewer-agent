@@ -1,0 +1,154 @@
+# Test 12 — forum-hebrew-context
+# command(s): review "C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\api\v1\endpoints\forum.py" --task "סקור את ה-endpoints של הפורום: סכימות, הרשאות גישה, סינון לפי קבוצה ומגזר, ובדיקות"
+# expected: report + Project context used (SPEC/CHECKLIST + related code)
+# return code: 0  timed_out: False
+# new report(s): forum-20261210-180632.md
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [INFO] Entering Node: intake...
+[INFO] Entering Node: scope_gate...
+[INFO] Entering Node: security_scan...
+[HITL] run_code — risk_level: low; files: ['C:\\Users\\User\\Desktop\\פרקטיקום סניף\\practicum-web\\backend\\app\\api\\v1\\endpoints\\forum.py']; security_findings: []  Approve? [Y/N]:[INFO] Entering Node: approve_exec...
+[INFO] Entering Node: code_exec...
+[INFO] Entering Node: project_rules...
+[INFO] Entering Node: related_code...
+[INFO] Entering Node: task_fit...
+[INFO] Entering Node: draft_report...
+[INFO] Entering Node: evaluator...
+[HITL] save_report — target_path: C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\api\v1\endpoints\forum.py; score: 4.0  Approve? [Y/N]:[INFO] Entering Node: approve_save...
+[INFO] Entering Node: save_report...
+## Summary
+The forum endpoints (`endpoints/forum.py`) implement create, read, update, delete, like, report, and broadcast operations with pagination and i18n support. Syntax and lint pass, but tests cannot run because `fastapi` is not installed in the temp environment. Several security and spec findings remain open: `create_post` allows `ALL` visibility without a role check, `create_broadcast` implements an all-users broadcast forbidden by SPEC §4.2, `update_post` is not audited, and route-layer authorization is missing for several mutating/read endpoints. The PR is not ready to merge.
+
+## Verdict (Ready for PR / Needs changes)
+Needs changes
+
+## Findings
+- Severity: Low  
+  File:Line: `endpoints/forum.py` — `like_post` (line not cited in the analysis)  
+  Issue: `require_role(...)` is declared both in `dependencies=[...]` and `current_user` is resolved again via `Depends(get_current_active_user)` in the signature. `require_role` already calls `get_current_active_user` internally, so the user is fetched from the DB twice per request and the decorator-side return value is discarded.  
+  Why it matters: Wastes a database query on every request and obscures which dependency is authoritative for authentication.  
+  Professional term: Redundant dependency / duplicate authentication resolution.  
+  Suggested direction: Resolve the current user once, either through the route-level dependency or the signature parameter, not both.
+
+- Severity: Critical  
+  File:Line: `endpoints/forum.py:241-279` (`create_post`)  
+  Issue: No role validation before accepting `group_visibility=ALL` or `sector_visibility=ALL`. Any active user can publish wide-visibility posts, bypassing the cell-only rule for regular users.  
+  Why it matters: Allows privilege escalation through the visibility field; regular users can broadcast to entire groups or sectors contrary to SPEC §4.2.  
+  Professional term: Missing authorization check / broken access control.  
+  Suggested direction: Enforce role-based visibility rules at the route layer before calling the service, so non-admin/professional users cannot set `ALL` visibility.
+
+- Severity: High  
+  File:Line: `endpoints/forum.py` — `create_broadcast` (line not cited in the analysis)  
+  Issue: The endpoint/docstring promises visibility to all users regardless of group/sector. SPEC §4.2 explicitly forbids “כולם” / all-users distribution even for admins; the maximum allowed is a single group or a single sector.  
+  Why it matters: Implements a distribution mode the specification prohibits, exposing content to users outside the intended cell.  
+  Professional term: Spec violation / overly broad visibility (broken access control).  
+  Suggested direction: Restrict `BroadcastCreate` and the broadcast endpoint to a single group or single sector, and remove any all-users path.
+
+- Severity: High  
+  File:Line: `endpoints/forum.py:288-316` (`update_post`)  
+  Issue: The endpoint performs no audit logging itself, and per FINDINGS F-06 the service commits without calling `log_action()`, so post edits are absent from the audit trail required by §9.3.  
+  Why it matters: Edit operations are invisible to auditors, violating the requirement that every sensitive action be recorded.  
+  Professional term: Missing audit trail / forgotten audit log.  
+  Suggested direction: Ensure `log_action()` is invoked for post edits, either in the endpoint or the service, with an appropriate `AuditAction`.
+
+- Severity: Medium  
+  File:Line: `endpoints/forum.py` — `get_post_by_id`, `update_post`, `delete_post`  
+  Issue: Authorization is delegated entirely to the service layer; the endpoints carry no inline permission guard. If the service is bypassed or misconfigured, there is no defense-in-depth at the route layer.  
+  Why it matters: Relies on a single layer for access control; a service bug or future refactor could expose posts to unauthorized users.  
+  Professional term: Anemic endpoint / authorization logic leaked to service layer.  
+  Suggested direction: Add explicit role/ownership checks in the endpoint (or a route-level dependency) in addition to service-layer enforcement.
+
+- Severity: Medium  
+  File:Line: `endpoints/forum.py` — `POST /forum/posts` (`create_post`)  
+  Issue: The spec requires an optional attached file; the endpoint accepts only a JSON body (`ForumPostCreate`) with no `UploadFile` / multipart handling.  
+  Why it matters: Clients cannot attach files to posts, so the feature is incomplete relative to the task/spec.  
+  Professional term: Missing feature / absent file-upload parameter.  
+  Suggested direction: Add multipart/form-data support with an optional `UploadFile` parameter alongside the post payload.
+
+- Severity: Low  
+  File:Line: `endpoints/forum.py` — `report_post`  
+  Issue: `target_type` is not cross-checked against the route for forum posts (a `DIRECT_MESSAGE` target_type with a post id would reach `file_report` and fail there with a less specific error).  
+  Why it matters: The route boundary accepts invalid combinations and pushes validation downstream, producing confusing errors.  
+  Professional term: Incomplete input validation at the route boundary.  
+  Suggested direction: Validate that `target_type` matches the route context (`FORUM_POST` for post report endpoints) before calling the service.
+
+- Severity: Medium  
+  File:Line: `endpoints/forum.py` / router registration  
+  Issue: Task lists `GET /forum/{id}` and `PATCH /forum/{id}`; code implements them under `/forum/posts/{post_id}`. If the router does not mount with a `/forum` prefix that absorbs this, there is a path mismatch with the spec.  
+  Why it matters: Clients calling the documented paths will receive 404s; the API contract does not match the specification.  
+  Professional term: Path mismatch / route mismatch.  
+  Suggested direction: Align the route paths with the spec (`/forum/{id}`) or confirm the router prefix absorbs `/posts` correctly and document it.
+
+- Severity: High  
+  File:Line: `endpoints/forum.py` — `create_broadcast`  
+  Issue: SPEC requires broadcast to be audited (“פעולת שידור נרשמת ב-Audit Log”); the endpoint calls `create_broadcast_post` but nothing in the shown code guarantees an `AuditAction.BROADCAST_SENT` entry.  
+  Why it matters: Broadcast actions are missing from the audit log, violating §9.3 and the broadcast-specific auditing requirement.  
+  Professional term: Missing audit logging for broadcast.  
+  Suggested direction: Ensure an audit entry with `AuditAction.BROADCAST_SENT` is written when a broadcast is created.
+
+## Project rules check
+- CHECKLIST.md — “Sensitive routes are protected (auth dependency injected)”: Partially satisfied / defense-in-depth gap. Auth is injected, but `create_post` relies on the service to reject `ALL` visibility for non-privileged roles, so the route layer alone does not enforce SPEC §4.2.
+- CHECKLIST.md — “`pytest` passes locally”: Not satisfied. Collection fails with `ModuleNotFoundError: No module named 'fastapi'`.
+- SPEC.md §4.2 — “אין 'כולם'”: Not satisfied. `BroadcastCreate` + `create_broadcast` implement an all-users broadcast, which is forbidden even for admins.
+- FINDINGS.md F-05 (critical, open): Not addressed. `create_post()` permits `group_visibility=ALL` / `sector_visibility=ALL` without a role check.
+- FINDINGS.md F-06 (high, open): Not addressed. `update_post()` lacks `log_action()`; edit operations are not recorded in AuditLog.
+- CONTRIBUTING.md i18n: Satisfied. No hardcoded user-facing strings in the endpoint; uses `translate()`.
+
+## Tests & lint
+- Syntax: Passed (no syntax errors).
+- Lint: Passed (no warnings).
+- Tests: Failed. `pytest` cannot collect or execute because `fastapi` is not installed in the temp environment (`ModuleNotFoundError: No module named 'fastapi'`). This blocks local validation of the endpoints. Pagination is present and bounded (`page` + `page_size`, `le=100`) per static analysis, but it could not be verified by running the suite.
+
+## Terms to learn
+- Redundant dependency — injecting the same logical dependency twice, causing duplicate work (here, double DB user lookup).
+- Duplicate authentication resolution — resolving the current user from the token/DB more than once per request.
+- Broken access control — a vulnerability where users can access resources or perform actions outside their permissions (here, via visibility fields).
+- Privilege escalation — a regular user gaining the ability to broadcast to groups/sectors reserved for admins/professionals.
+- Defense in depth — applying security controls at multiple layers (route + service) so a single failure does not expose data.
+- Anemic endpoint — a route handler that contains little or no logic and delegates everything to the service layer, including authorization.
+- Audit trail / audit log — an immutable record of sensitive actions (edits, deletes, broadcasts) required by SPEC §9.3.
+- Spec violation — behavior that contradicts the written specification (here, all-users broadcast forbidden by §4.2).
+- Route boundary validation — checking input parameters at the endpoint level before passing them to services.
+- Path mismatch / route mismatch — implemented URL paths that do not match the documented API contract.
+- Multipart handling / `UploadFile` — FastAPI support for file uploads via `multipart/form-data`.
+- `ModuleNotFoundError` — Python error raised when a required package is not installed; here it blocks test collection.
+
+## Project context used
+Rule docs & headings retrieved (RAG):
+- README.md › 4. מבנה הפרויקט
+- SPRINTS.md › Backend
+- FINDINGS.md › F | Forum
+- CONTRIBUTING.md › 6. i18n — רב-לשוניות
+- CONTRIBUTING.md › תוויות משותפות — אל תתרגמו אותן שוב (ABF-127)
+- SPRINTS.md › Frontend
+- SPEC.md › 4.2 לוגיקת סינון תוכן
+- CHECKLIST.md › Backend (FastAPI)
+
+Related code files (context, not reviewed):
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\core\constants.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\core\dependencies.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\core\i18n.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\models\user.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\schemas\forum.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\schemas\like.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\schemas\report.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\schemas\restriction.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\schemas\user.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\services\__init__.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\services\forum_service.py (depth 1)
+- C:\Users\User\Desktop\פרקטיקום סניף\practicum-web\backend\app\services\like_service.py (depth 1)
+
+
+Verdict: Needs changes
+Evaluation score: 4.0
+Report saved to: reports\forum-20261210-180632.md
+[COST] tokens and cost per node:
+node | model | in | out | total | actual cost | theoretical cost
+scope_gate | openai/gpt-4o-mini | 506 | 23 | 529 | $0.000090 | $0.000090
+task_fit | nvidia/nemotron-3.5-super-vl:free | 25489 | 5661 | 31150 | $0.000000 | $0.007220
+draft_report | nvidia/nemotron-3.5-super-vl:free | 23225 | 7549 | 30774 | $0.000000 | $0.008013
+evaluator | openai/gpt-4o-mini | 2790 | 44 | 2834 | $0.000445 | $0.000445
+TOTAL |  | 52010 | 13277 | 65287 | $0.000535 | $0.015768
+reviewer> 

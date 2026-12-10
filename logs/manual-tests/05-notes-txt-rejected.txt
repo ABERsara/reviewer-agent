@@ -1,0 +1,10 @@
+# Test 05 — notes-txt-rejected
+# command(s): review "C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\notes.txt"
+# expected: [ERROR] not a .py; no report
+# return code: 0  timed_out: False
+# new report(s): (none)
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [ERROR] Not a Python file (.py): C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\notes.txt
+reviewer> 

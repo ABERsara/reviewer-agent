@@ -1,0 +1,71 @@
+# Test 03 — buggy
+# command(s): review "C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\buggy.py" --task "check the average function for bugs"
+# expected: review flags unused import + div-by-zero; report saved
+# return code: 0  timed_out: False
+# new report(s): buggy-20261210-175706.md
+======================================================================
+Reviewer Agent — Python code reviewer (review only; does not write the code for you).
+Type 'help' for the list of commands. MCP is not used in this version.
+reviewer> [INFO] Entering Node: intake...
+[INFO] Entering Node: scope_gate...
+[INFO] Entering Node: security_scan...
+[HITL] run_code — risk_level: low; files: ['C:\\Users\\User\\Desktop\\שונות\\חומרי לימוד שונות\\קורס AI\\REVIEWER_AGENT\\manual-tests\\buggy.py']; security_findings: []  Approve? [Y/N]:[INFO] Entering Node: approve_exec...
+[INFO] Entering Node: code_exec...
+[INFO] Entering Node: project_rules...
+[INFO] Entering Node: related_code...
+[INFO] Entering Node: task_fit...
+[INFO] Entering Node: draft_report...
+[INFO] Entering Node: evaluator...
+[HITL] save_report — target_path: C:\Users\User\Desktop\שונות\חומרי לימוד שונות\קורס AI\REVIEWER_AGENT\manual-tests\buggy.py; score: 4.0  Approve? [Y/N]:[INFO] Entering Node: approve_save...
+[INFO] Entering Node: save_report...
+## Summary
+The `average` function in `buggy.py` contains a logic error in its divisor and lacks guards for edge cases. It also has an unused import and no documentation. Linting fails due to the unused import, and no tests were executed.
+
+## Verdict (Ready for PR / Needs changes)
+Needs changes
+
+## Findings
+- Severity: High | buggy.py:<line not provided> | `average` divides `sum(numbers)` by `len(numbers) - 1` instead of `len(numbers)`, producing an inflated result rather than the arithmetic mean. | This returns incorrect values for every non-empty input, violating the function's core purpose. | Off-by-one error / incorrect divisor. | Review the denominator so the mean divides by the actual element count.
+- Severity: High | buggy.py:<line not provided> | A single-element list makes `len(numbers) - 1` equal `0`, raising `ZeroDivisionError`. | The function crashes on the smallest valid input instead of returning that element. | ZeroDivisionError / missing edge-case guard. | Handle single-element and empty inputs explicitly before dividing.
+- Severity: Medium | buggy.py:<line not provided> | An empty list yields `len - 1 == -1` and `sum == 0`, silently returning `0.0` / `-0.0` although the average of an empty sequence is undefined. | Invalid input is masked as a valid result, hiding domain errors from callers. | Missing input validation / domain error. | Define and document behavior for empty input, such as raising `ValueError`.
+- Severity: Medium | buggy.py:<line not provided> | No type validation exists; non-iterables or non-numeric values lead to unhandled `TypeError`. | Callers receive unclear, raw exceptions instead of a documented contract violation. | Missing type validation / contract violation. | Document expected types and validate input or rely on static type checking.
+- Severity: Low | buggy.py:8 | `import math` is unused (lint F401). | Dead code causes lint failure and adds noise to the module. | Unused import (F401). | Remove the import unless it is used.
+- Severity: Low | buggy.py:<line not provided> | No docstring or type hints document the expected input/output contract. | Consumers cannot tell what types are accepted or what is returned. | Missing documentation / type hints. | Add a docstring and type hints describing parameters and return value.
+
+## Project rules check
+The provided `notes.txt` is not a Python file and defines no enforceable Python coding standards, so no project-specific rules beyond general lint apply. The unused `import math` is the only concrete rule violation detected (lint F401).
+
+## Tests & lint
+Syntax: passed (no errors).
+Lint: failed — `buggy.py:8:1: 'math' imported but unused`.
+Tests: no tests ran (returncode 5).
+Run: executed without errors (returncode 0).
+
+## Terms to learn
+- Arithmetic mean
+- Off-by-one error
+- ZeroDivisionError
+- Input validation / domain error
+- Type hints
+- Docstring
+- Unused import (F401)
+- Linter / static analysis
+
+## Project context used
+Rule docs & headings retrieved (RAG):
+- notes.txt › (intro)
+
+Related code files (context, not reviewed): none.
+
+
+Verdict: Needs changes
+Evaluation score: 4.0
+Report saved to: reports\buggy-20261210-175706.md
+[COST] tokens and cost per node:
+node | model | in | out | total | actual cost | theoretical cost
+scope_gate | openai/gpt-4o-mini | 454 | 22 | 476 | $0.000081 | $0.000081
+task_fit | nvidia/nemotron-3.5-super-vl:free | 747 | 1667 | 2414 | $0.000000 | $0.001112
+draft_report | nvidia/nemotron-3.5-super-vl:free | 966 | 2841 | 3807 | $0.000000 | $0.001850
+evaluator | openai/gpt-4o-mini | 881 | 39 | 920 | $0.000156 | $0.000156
+TOTAL |  | 3048 | 4569 | 7617 | $0.000237 | $0.003199
+reviewer> 
