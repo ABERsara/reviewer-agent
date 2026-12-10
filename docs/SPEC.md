@@ -71,16 +71,19 @@ START → intake → scope_gate ─(out of scope)→ refuse → END
                security_scan → approve_exec [HITL] ─(N)→ project_rules
                                      │(Y)
                                      ▼
-                                code_exec → project_rules → task_fit → draft_report → evaluator
-                                                                          ▲              │
-                                                                          └─(score<3.5 and attempts<1)
-                                                                                         │(else)
-                                                                                         ▼
-                                                                             approve_save [HITL] ─(N)→ END
-                                                                                         │(Y)
-                                                                                         ▼
-                                                                                   save_report → END
+                      code_exec → project_rules → related_code → task_fit → draft_report → evaluator
+                                                                              ▲              │
+                                                                              └─(score<3.5 and attempts<1)
+                                                                                             │(else)
+                                                                                             ▼
+                                                                                 approve_save [HITL] ─(N)→ END
+                                                                                             │(Y)
+                                                                                             ▼
+                                                                                       save_report → END
 ```
+``related_code`` gathers read-only CONTEXT (a repo map + the local files the reviewed
+code imports); it never reviews that code. ``project_rules`` and ``related_code`` are
+both inputs to ``task_fit`` and ``draft_report``.
 
 ## 5. Nodes — Contract per Node
 | Node | Type | Reads | Writes | Notes |
@@ -91,26 +94,34 @@ START → intake → scope_gate ─(out of scope)→ refuse → END
 | `security_scan` | tool (GuardRail) | `files` | `security_findings`, `risk_level` | AST + regex; never executes code |
 | `approve_exec` | HITL | `security_findings` | `exec_approved` | Always asks; shows findings when risky |
 | `code_exec` | tool | `files` | `exec_results` | syntax, pyflakes, pytest/run with timeout in temp copy |
-| `project_rules` | tool (RAG) | `target_path`, `files` | `rules` | BM25 over rule docs found in the repo; empty list if none |
-| `task_fit` | LLM | files, task, `exec_results`, `rules` | `analysis` | Logic bugs, gaps vs task, rule violations |
-| `draft_report` | LLM | all above | `report` | Fixed Markdown format (§5.1) |
+| `project_rules` | tool (RAG) | `target_path`, `task`, `files` | `rules` | BM25 over rule docs found in the repo; query = task + code symbols; diversified across docs; empty list if none |
+| `related_code` | tool (CONTEXT) | `target_path`, `files` | `repo_map`, `related_code` | Repo map (all `.py` paths) + local files the reviewed code imports, up to depth `RELATED_CODE_MAX_DEPTH`. Never reviewed — context only |
+| `task_fit` | LLM | files, task, `exec_results`, `rules`, `related_code` | `analysis` | Logic bugs, gaps vs task, rule violations |
+| `draft_report` | LLM | all above | `report` | Fixed Markdown format (§5.1); appends a deterministic "Project context used" section |
 | `evaluator` | LLM-as-judge | `report`, inputs | `score`, `eval_feedback`, `attempts` | Rubric in `evals/rubric.md` |
 | `approve_save` | HITL | `report` | `save_approved` | |
 | `save_report` | code | `report` | file `reports/<name>-<timestamp>.md` | |
 
 ### 5.1 Report format
 `## Summary` · `## Verdict (Ready for PR / Needs changes)` · `## Findings` (each: severity, file:line, issue, why it matters,
-professional term, suggested direction — **not** full rewritten code) · `## Project rules check` · `## Tests & lint` · `## Terms to learn`.
+professional term, suggested direction — **not** full rewritten code) · `## Project rules check` · `## Tests & lint` · `## Terms to learn`
+· `## Project context used` (which rule docs + headings were retrieved and which code files entered as context — **appended
+deterministically by `draft_report`, not written by the LLM**, so it always matches what actually entered context).
 
 ## 6. Tools
 - **security_scan(files)** → list of `{file, line, kind, snippet}`; kinds: `secret`, `os_command`, `subprocess`, `eval_exec`, `file_delete`, `network`.
 - **run_syntax_check / run_lint** (in-process: `compile`, `pyflakes`) — works inside the exe.
 - **run_tests / run_code** → subprocess with system Python (`shutil.which("python")`), copy of the code in a temp dir, timeout `config.EXEC_TIMEOUT_S`. If no Python found → result `skipped` with a clear reason.
-- **find_rule_docs(path)** walks up to the repo root (`.git`) and collects rule docs; **retrieve_rules(query, docs, k)** → BM25 (`rank_bm25`) over heading-based chunks.
+- **find_rule_docs(path)** walks up to the repo root (`.git`) and collects rule/doc files recursively: every `.md`/`.txt` in the repo root, everything under `docs/` (recursive), and every `README.*` in any subdirectory. Excludes `node_modules`, `.venv`, `venv`, `.git`, `build`, `dist`, `__pycache__` (and other caches). Capped at `RULE_DOCS_MAX_FILES`.
+- **build_rag_query(task, files)** / **extract_symbols(files)** → the RAG query is the task plus the reviewed code's own symbols (imported module names, class names, function names), so retrieval is about *this* code.
+- **retrieve_rules(query, docs, k)** → BM25 (`rank_bm25`) over heading-based chunks, `k = RAG_TOP_K`. Selection is diversified: each rule doc with a positive-scoring chunk contributes its best chunk first (so a verbose doc can't crowd the spec/checklist out), then remaining slots fill by global rank.
+- **list_repo_py_files(path)** → repo map: absolute paths of every `.py` file in the repo (paths only, no content), capped at `REPO_MAP_MAX_FILES`.
+- **collect_related_code(files, repo_map)** → follows the reviewed files' local imports (absolute, resolved by path-suffix against the repo map so src-/backend-layout repos work; and relative) breadth-first up to `RELATED_CODE_MAX_DEPTH`, reading each with a per-file char cap (`RELATED_CODE_MAX_FILE_CHARS`), a total budget (`RELATED_CODE_MAX_CHARS`) and a file-count cap (`RELATED_CODE_MAX_FILES`). The reviewed files themselves are never included.
 
 ## 7. State Schema
 `ReviewState(MessagesState)`: `target_path: str`, `task: str`, `files: list[str]`, `in_scope: bool`, `scope_reason: str`,
 `security_findings: list[dict]`, `risk_level: str`, `exec_approved: bool`, `exec_results: dict`, `rules: list[dict]`,
+`repo_map: list[str]`, `related_code: list[dict]` (each `{path, depth, via, content, truncated}`),
 `analysis: str`, `report: str`, `score: float`, `eval_feedback: str`, `attempts: int`, `save_approved: bool`, `usage: list[dict]`.
 
 ## 8. Models, Cost & Usage

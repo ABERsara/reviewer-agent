@@ -4,13 +4,13 @@
 
 ## ארכיטקטורה (LangGraph & OpenRouter)
 - [x] משימה ספציפית וממוקדת (סקירת קוד Python) — לא צ'אט כללי — הוכחה: `SPEC §1–2`; `scope_gate` דוחה כל מה שאינו סקירת Python (`agent/nodes.py`, `agent/prompts.py:SCOPE_SYSTEM`); `evals/results/scope.csv` refusal_rate 0.8889
-- [x] Workflow מוגדר ב-LangGraph (נודים וקצוות מובנים) — `agent/graph.py` — הוכחה: 12 נודים + קצוות מותנים תואמים `SPEC §4`; `import agent.graph` טוען את הגרף בהצלחה
+- [x] Workflow מוגדר ב-LangGraph (נודים וקצוות מובנים) — `agent/graph.py` — הוכחה: 13 נודים (נוסף `related_code` לאיסוף הקשר) + קצוות מותנים תואמים `SPEC §4`; `import agent.graph` טוען את הגרף בהצלחה
 - [x] חיבור ל-OpenRouter (מודלים חינמיים + בתשלום) — הוכחה: `scripts/smoke_llm.py` ביצע קריאה חיה למודל חינמי `nvidia/nemotron-3.5-super-vl:free` דרך `ChatOpenAI(base_url="https://openrouter.ai/api/v1")` (phase-1.md). מודלים בתשלום (`openai/gpt-4o-mini`, `meta-llama/llama-3.3-70b-instruct`, שופט `google/gemini-2.5-flash-lite`) רצו בפועל ב-`evals/results/compare_models.csv`
 - [x] GuardRails (security_scan, scope_gate) — הוכחה: `security_scan` (AST+regex, לא מריץ קוד) ו-`scope_gate` (pre-gate דטרמיניסטי + סיווג כוונה) ב-`agent/nodes.py`; `tests/test_scope_gate.py`, `tests/test_tools.py` עוברים
 - [x] Gates (scope_gate, תנאי מעבר לפני הרצה) — הוכחה: קצה מותנה `scope_gate → refuse/המשך` ו-`approve_exec[HITL] → code_exec/project_rules` ב-`agent/graph.py`
 - [x] Evaluator (נוד שיפוט + לולאת שכתוב חסומה) — הוכחה: `evaluator` ב-`agent/nodes.py`; `_route_eval` ב-`agent/graph.py` מאפשר בדיוק שכתוב אחד (`attempts<2` אחרי קידום)
 - [x] HITL: עצירה ובקשת [Y/N] בטרמינל לפני הרצת קוד ולפני שמירת דוח — הוכחה: `approve_exec`/`approve_save` עם `interrupt({"type","action","details"})`; prompt `[HITL] ... Approve? [Y/N]:` ב-`agent/cli.py`; נצפה בהרצת ה-exe (phase-4-release.md)
-- [x] הרחבה אחת לפחות: Code-Exec — הוכחה: `agent/tools.py` — syntax/lint in-process, tests/run בתת-תהליך עם timeout על עותק בתיקייה זמנית. (בנוסף: RAG על כללי הפרויקט)
+- [x] הרחבה אחת לפחות: Code-Exec — הוכחה: `agent/tools.py` — syntax/lint in-process, tests/run בתת-תהליך עם timeout על עותק בתיקייה זמנית. (בנוסף: RAG על כללי הפרויקט — איסוף מסמכים רקורסיבי, query מועשר בסמלי הקוד, שליפה מגוּונת בין מסמכים; ונוד `related_code` שמביא את הקוד המקומי שהקובץ הנסקר מייבא כהקשר — `tests/test_project_context.py`, 22 טסטים)
 - [ ] ניטור ב-LangSmith (trace של ריצה מלאה נראה בממשק) — **N/A/חסום**: תשתית מוגדרת (`LANGSMITH_TRACING/API_KEY/PROJECT`), קריאה בודדת תועדה ב-phase-1, אך trace של גרף מלא דורש רשת + ממשק LangSmith (לא ניתן לאימות עצמאי מכאן)
 
 ## CLI
