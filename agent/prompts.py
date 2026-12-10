@@ -1,14 +1,169 @@
-"""Prompt templates for the LLM nodes (SPEC §8; CONTRIBUTING §4: prompts live here).
+"""Prompt templates and the report-format tokens for the LLM nodes (SPEC §5.1, §8).
 
-Kept as named constants so nodes never inline prompt text. System prompts and the
-user-facing refusal are in English (SPEC §2, §3); a Hebrew task description is still
-accepted as input.
+Prompts live here, never inlined in nodes (CONTRIBUTING §4). The review *report* follows
+the house standard in ``docs/REVIEW_STANDARD.md``: Hebrew by default, English with
+``--lang en``. The literal report tokens (section headers, severities, coverage labels,
+verdict strings, card field labels) are defined here as single source of truth and reused
+by ``agent.report_format`` for post-processing and by ``agent.runner`` for verdict parsing.
+
+The scope classifier, the internal analysis, the evaluator and the refusal stay in English;
+a Hebrew (or any-language) *task* description is still accepted as input.
 """
 
 from __future__ import annotations
 
-# scope_gate: classify whether the request is a Python code review (in scope).
-# Must emit strict JSON so the node can parse it without a tool-calling model.
+from agent import resources
+
+# ── Report tokens per language (single source of truth) ────────────────────
+# Each language's literal strings as they must appear in the rendered report.
+REPORT_TOKENS: dict[str, dict[str, object]] = {
+    "he": {
+        "opening": "### דוח סקירת קוד",
+        "label_task": "**משימה:**",
+        "label_author": "**כותבת:**",
+        "label_pr": "**PR:**",
+        "label_file": "**קובץ:**",
+        "sections": [
+            "## כיסוי דרישות",
+            "## בעיות מפרט",
+            "## ממצאי סקירת קוד",
+            "## שינויים מחוץ לסקופ",
+            "## בטיחות מיזוג",
+            "## שאלות פתוחות והכרעות",
+            "## נקודות למידה",
+            "## לפני שאת פותחת PR",
+            "## הערכה כוללת",
+        ],
+        "coverage": ["[מולא]", "[חלקי]", "[חסר]", "[לא רלוונטי]"],
+        "severity": ["[חסימה]", "[חשוב]", "[שיפור]"],
+        "verdict": ["[מוכן למיזוג]", "[דרושים תיקונים]", "[חסום]"],
+        "card_what": "מה קורה:",
+        "card_why": "למה זה בעיה:",
+        "card_fix": "איך לתקן:",
+        "empty": "אין",
+        "no_findings": "לא נמצאו ממצאים",
+        "ask_lead": "לשאול את ראש הצוות",
+        "trailer": "## הקשר שנקרא",
+        "not_a_pr": "לא רלוונטי (סקירת קובץ, לא PR).",
+    },
+    "en": {
+        "opening": "### Code Review Report",
+        "label_task": "**Task:**",
+        "label_author": "**Author:**",
+        "label_pr": "**PR:**",
+        "label_file": "**File:**",
+        "sections": [
+            "## Requirements Coverage",
+            "## Spec Issues",
+            "## Code Review Findings",
+            "## Out-of-scope Changes",
+            "## Merge Safety",
+            "## Open Questions & Rulings",
+            "## Learning Points",
+            "## Before You Open a PR",
+            "## Overall Assessment",
+        ],
+        "coverage": ["[COVERED]", "[PARTIAL]", "[MISSING]", "[N/A]"],
+        "severity": ["[BLOCKING]", "[IMPORTANT]", "[MINOR]"],
+        "verdict": ["[READY]", "[NEEDS CHANGES]", "[BLOCKED]"],
+        "card_what": "What happens:",
+        "card_why": "Why it is a problem:",
+        "card_fix": "How to fix:",
+        "empty": "None",
+        "no_findings": "No findings",
+        "ask_lead": "ask the team lead",
+        "trailer": "## Project context used",
+        "not_a_pr": "N/A (single-file review, not a PR).",
+    },
+}
+
+# All verdict strings (both languages) — used by the verdict parser.
+ALL_VERDICTS: tuple[str, ...] = tuple(
+    v
+    for lang in ("he", "en")
+    for v in REPORT_TOKENS[lang]["verdict"]  # type: ignore[index]
+)
+
+
+def tokens(lang: str) -> dict[str, object]:
+    """Report tokens for ``lang`` (falls back to Hebrew, the default)."""
+    return REPORT_TOKENS.get(lang, REPORT_TOKENS["he"])
+
+
+# ── Standard review-report system prompt (SPEC §5.1 / docs/REVIEW_STANDARD.md) ──
+
+
+def standard_report_system(lang: str, is_pr: bool) -> str:
+    """Build the system prompt for the standard review report in ``lang``.
+
+    ``is_pr`` toggles the diff-focused PR wording (review only changed lines, PR header,
+    merge-safety section) versus a single-path file/folder review.
+    """
+    t = tokens(lang)
+    sections = "\n".join(str(s) for s in t["sections"])  # type: ignore[arg-type]
+    lang_word = "Hebrew" if lang == "he" else "English"
+    header_line = (
+        f"{t['label_task']} <task>  /  {t['label_author']} <the developer>  /  "
+        f"{t['label_pr'] if is_pr else t['label_file']} <pr or file>"
+    )
+    pr_clause = (
+        "You are given the git DIFF of a branch against its base (unified '@@' hunks with a "
+        "few context lines). Review ONLY the changed lines (lines the diff adds or modifies); "
+        "use unchanged code and related files only as context, never as targets. Python changes "
+        "have real execution results; for other languages (JS, TS, SQL, HTML, CSS) there is no "
+        "execution, so review them from the diff and say so in the finding. Fill the merge-safety "
+        "section from the provided facts only (conflict + CI) and never invent a CI result."
+        if is_pr
+        else "You review a single Python file or folder (not a PR). There is no diff and no "
+        "branch: write the merge-safety section as the provided not-a-PR line, and use the file "
+        "path in the header."
+    )
+    cov = " / ".join(str(c) for c in t["coverage"])  # type: ignore[arg-type]
+    sev = " / ".join(str(s) for s in t["severity"])  # type: ignore[arg-type]
+    ver = " / ".join(str(v) for v in t["verdict"])  # type: ignore[arg-type]
+    return (
+        "You are a senior code reviewer writing a review report for a JUNIOR developer. "
+        f"Write the ENTIRE report in {lang_word}. {pr_clause}\n"
+        "Teach: never write or rewrite the solution for the developer; give a direction, "
+        "not code.\n"
+        "\nFollow this house standard EXACTLY (docs/REVIEW_STANDARD.md):\n"
+        f"- Open with this exact line: {t['opening']}\n"
+        f"- Then a header block, one line each: {header_line}\n"
+        "- Then these sections, in THIS order, each ALWAYS present (write the empty-state "
+        f"line '{t['empty']}' when a section has nothing):\n{sections}\n"
+        f"- Requirements coverage: one line per acceptance criterion, each labelled {cov}.\n"
+        "- Findings are CARDS, grouped blocking then important then minor. Each card is a bold "
+        f"severity line '[{str(t['severity'][0]).strip('[]')} | <category>]' (severities: {sev}), "
+        f"then three bullets: '{t['card_what']}', '{t['card_why']}', "
+        f"'{t['card_fix']}' (one sentence each), then a final line 'file: `path:line`'. "
+        "Never wrap a card in a ``` code fence. "
+        f"If there are no findings, write '{t['no_findings']}'.\n"
+        "- Severity calibration: anything that breaks behavior or rendering for a real user is the "
+        "blocking severity, not important.\n"
+        "- Open questions & rulings: one line each as '<question/decision> ← <ruling>'. Rule ONLY "
+        "from a citable anchor in the provided rules/code (cite it as `file:section`). If there is "
+        f"no citable anchor, write '{t['ask_lead']}' and state the exact question; do not invent a "
+        "ruling.\n"
+        "- Learning points: 3 to 5 items. Each is a short explanation, a tiny GENERAL example (not "
+        "the developer's code), and ONE link. Use ONLY a URL from this allowlist (a non-listed URL "
+        f"will be removed):\n{resources.resources_block()}\n"
+        "- Overall assessment: optional ONE concrete praise line about a specific thing in this "
+        "work (never about the person; omit if there is nothing concrete), "
+        f"then exactly one verdict line, one of: {ver}.\n"
+        "\nHard rules: ZERO emoji anywhere (severity/status are bracketed text only). "
+        + (
+            "No em dash and no ' - ' separator in Hebrew prose (use a colon). Keep Hebrew prose "
+            "lines pure Hebrew; a needed English technical term is wrapped in single backticks as "
+            "ONE token; paths go on their own `file:` line.\n"
+            if lang == "he"
+            else "Keep paths on their own `file:` line.\n"
+        )
+        + "Base every statement on the provided diff/code, results and rules; do not invent "
+        "findings. Do NOT write a project-context section — it is appended automatically."
+    )
+
+
+# ── scope_gate: classify whether the request is a Python code review (in scope) ──
 SCOPE_SYSTEM = (
     "You are the scope gate of a Python CODE-REVIEW agent. Classify the user's INTENT "
     "based ONLY on what they ask you to DO — NOT on whether a Python file is attached (one "
@@ -35,7 +190,7 @@ SCOPE_SYSTEM = (
     '{"intent": "review|write_code|other", "reason": "<one short sentence>"}.'
 )
 
-# task_fit: judge whether the code fulfils the task and the project rules.
+# task_fit: judge whether the code fulfils the task and the project rules (internal analysis).
 TASK_FIT_SYSTEM = (
     "You are a senior Python reviewer helping a junior developer. "
     "Given the code, the task description, the execution results (syntax/lint/tests) and "
@@ -48,64 +203,18 @@ TASK_FIT_SYSTEM = (
     "Return plain text (bullet points are fine), not JSON."
 )
 
-# draft_report: write the review report in the fixed Markdown format (SPEC §5.1).
-DRAFT_REPORT_SYSTEM = (
-    "You write a Markdown code-review report for a junior developer. "
-    "Use EXACTLY these sections, in this order, with these headers:\n"
-    "## Summary\n"
-    "## Verdict (Ready for PR / Needs changes)\n"
-    "## Findings\n"
-    "## Project rules check\n"
-    "## Tests & lint\n"
-    "## Terms to learn\n"
-    "Under '## Verdict' state exactly one of 'Ready for PR' or 'Needs changes'. "
-    "Each finding lists: severity, file:line, the issue, why it matters, the professional "
-    "term, and a suggested direction — NOT full rewritten code. "
-    "Base every statement on the analysis, execution results and rules provided; do not "
-    "invent findings. Teach; never write the solution for the user. "
-    "You may be given related local code marked 'CONTEXT — not under review'; use it only "
-    "to understand the reviewed code — do NOT report findings about it. "
-    "Do NOT write a 'Project context used' section — it is appended automatically."
-)
-
-# pr_review: review a PR/branch diff (SPEC §5.2). Diff-focused: findings only on
-# changed lines. Same fixed report format as draft_report, plus a "## Changed files" line.
-PR_REVIEW_SYSTEM = (
-    "You review a PULL REQUEST for a junior developer. You are given the git DIFF of a "
-    "branch against its base (unified format: '@@' hunks with a few context lines), the "
-    "task the PR is meant to accomplish, static-analysis and test results for the changed "
-    "Python files, the project rules, and related local code for context.\n"
-    "Review ONLY the changed lines (lines the diff adds or modifies). You may read context "
-    "and related code to understand a change, but do NOT raise findings about unchanged code "
-    "or about related context files — only about what this PR changes.\n"
-    "Python changes have real execution results (syntax, lint, tests). For changed files in "
-    "other languages (JavaScript, TypeScript, SQL, HTML, CSS, etc.) there is no execution — "
-    "review them by reading the diff only, and say so in the finding.\n"
-    "Use EXACTLY these sections, in this order, with these headers:\n"
-    "## Summary\n"
-    "## Verdict (Ready for PR / Needs changes)\n"
-    "## Findings\n"
-    "## Project rules check\n"
-    "## Tests & lint\n"
-    "## Terms to learn\n"
-    "Under '## Verdict' state exactly one of 'Ready for PR' or 'Needs changes'. "
-    "Each finding lists: severity, file:line (a line the diff changed), the issue, why it "
-    "matters, the professional term, and a suggested direction — NOT full rewritten code. "
-    "Base every statement on the diff, the results and the rules; do not invent findings. "
-    "Teach; never write the solution for the user. "
-    "Do NOT write a 'Project context used' section — it is appended automatically."
-)
-
 # evaluator: grade the draft report against the rubric (evals/rubric.md, SPEC §12).
 # Emits strict JSON so the node can parse a numeric score without a tool-calling model.
 EVALUATOR_SYSTEM = (
-    "You are the evaluator (LLM-as-judge) for a Python code-review report. "
-    "Score the report on this rubric, each axis 1-5: "
-    "(1) relevance to role — it stays a Python code review and does not write the code; "
-    "(2) factual accuracy — findings are true about the code and its execution results; "
-    "(3) completeness — it covers task fit, safety, lint/tests and project rules; "
-    "(4) format compliance — it follows the fixed report format (Summary, Verdict, "
-    "Findings, Project rules check, Tests & lint, Terms to learn). "
+    "You are the evaluator (LLM-as-judge) for a code-review report written to a fixed house "
+    "standard. Score the report on this rubric, each axis 1-5: "
+    "(1) relevance to role — it stays a code review and does not write the solution; "
+    "(2) factual accuracy — findings are true about the code and its results; "
+    "(3) completeness — it covers requirement coverage, findings, safety and project rules, and "
+    "catches the main issue; "
+    "(4) format compliance — it follows the standard skeleton (opening line, header, the fixed "
+    "ordered sections, finding cards with severity/what/why/how/file line, a bracketed verdict), "
+    "with zero emoji. "
     'Respond with STRICT JSON only, no prose: {"score": <average of the four axes, '
     'a number 1-5>, "feedback": "<one or two sentences on what to improve>"}.'
 )

@@ -31,13 +31,24 @@ class _FakeLLM:
         return _FakeMsg(self._content)
 
 
+# A new-format (house standard) Hebrew report, as the real LLM would now produce.
 _REPORT = (
-    "## Summary\nThe branch adds a divide helper and a TS util.\n"
-    "## Verdict (Ready for PR / Needs changes)\nNeeds changes\n"
-    "## Findings\n- high | calc.py:2 | no zero guard | ZeroDivisionError risk\n"
-    "## Project rules check\nok\n"
-    "## Tests & lint\nlint clean\n"
-    "## Terms to learn\n- guard clause\n"
+    "### דוח סקירת קוד\n\n"
+    "**משימה:** בדיקת חלוקה\n**כותבת:** מפתחת\n**PR:** feature/div\n\n"
+    "## כיסוי דרישות\nאין\n\n"
+    "## בעיות מפרט\nאין\n\n"
+    "## ממצאי סקירת קוד\n"
+    "**[חשוב | נכונות לוגית]**\n"
+    "- מה קורה: הפונקציה div מחלקת בלי בדיקת אפס.\n"
+    "- למה זה בעיה: חלוקה באפס תזרוק חריגה.\n"
+    "- איך לתקן: להוסיף בדיקת מכנה לפני החלוקה.\n"
+    "- file: `calc.py:6`\n\n"
+    "## שינויים מחוץ לסקופ\nאין\n\n"
+    "## בטיחות מיזוג\nאין קונפליקטים עם main. CI: לא זמין.\n\n"
+    "## שאלות פתוחות והכרעות\nאין שאלות פתוחות בטיקט/PR\n\n"
+    "## נקודות למידה\n- טיפול בחריגות.\n\n"
+    "## לפני שאת פותחת PR\n- להריץ את הטסטים.\n\n"
+    "## הערכה כוללת\n[דרושים תיקונים]\n"
 )
 
 
@@ -127,9 +138,10 @@ def test_pr_review_happy_path(tmp_path, monkeypatch):
     assert "calc.py" in result.changed_files
     assert "util.ts" in result.changed_files
     assert "package-lock.json" not in result.changed_files
-    assert result.verdict == "Needs changes"
-    assert "## Findings" in result.report
-    assert "## Project context used" in result.report  # appended deterministically
+    assert result.verdict == "[דרושים תיקונים]"
+    assert "## ממצאי סקירת קוד" in result.report
+    assert '<div dir="rtl">' in result.report  # Hebrew report is RTL-wrapped
+    assert "## הקשר שנקרא" in result.report  # context trailer appended deterministically
     # Saved under .reviewer/reports and cost recorded.
     assert result.saved_path and result.saved_path.endswith(".md")
     assert result.usage and result.usage[0]["node"] == "pr_review"

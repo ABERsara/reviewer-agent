@@ -31,23 +31,30 @@ def _result(**kw):
 
 
 def test_parse_review_args_basic():
-    path, task, model = cli.parse_review_args('"C:\\code\\app.py" --task "fix the bug"')
+    path, task, model, lang = cli.parse_review_args('"C:\\code\\app.py" --task "fix the bug"')
     assert path == "C:\\code\\app.py"
     assert task == "fix the bug"
     assert model is None
+    assert lang == "he"  # Hebrew is the default report language
 
 
 def test_parse_review_args_keeps_windows_backslashes_unquoted():
-    path, task, model = cli.parse_review_args(r"C:\code\app.py --model openai/gpt-4o-mini")
+    path, task, model, lang = cli.parse_review_args(r"C:\code\app.py --model openai/gpt-4o-mini")
     assert path == r"C:\code\app.py"
     assert model == "openai/gpt-4o-mini"
     assert task == ""
 
 
+def test_parse_review_args_lang_flag():
+    path, task, model, lang = cli.parse_review_args("app.py --lang en")
+    assert path == "app.py"
+    assert lang == "en"
+
+
 def test_parse_review_args_task_file(tmp_path):
     f = tmp_path / "task.txt"
     f.write_text("review the validation\n", encoding="utf-8")
-    path, task, model = cli.parse_review_args(f'{tmp_path / "src"} --task-file "{f}"')
+    path, task, model, lang = cli.parse_review_args(f'{tmp_path / "src"} --task-file "{f}"')
     assert task == "review the validation"
 
 
@@ -170,15 +177,15 @@ def test_dispatch_exit_returns_false():
 def test_dispatch_review_calls_run_review(monkeypatch, capsys):
     calls = {}
 
-    def fake_run_review(path, task, model=None, on_event=None):
-        calls["path"], calls["task"], calls["model"] = path, task, model
+    def fake_run_review(path, task, model=None, lang="he", on_event=None):
+        calls["path"], calls["task"], calls["model"], calls["lang"] = path, task, model, lang
         return _result()
 
     monkeypatch.setattr(cli, "run_review", fake_run_review)
     session: list = []
     cli._dispatch('review app.py --task "do x"', session, debug=False)
 
-    assert calls == {"path": "app.py", "task": "do x", "model": None}
+    assert calls == {"path": "app.py", "task": "do x", "model": None, "lang": "he"}
     assert len(session) == 1
     assert "Ready for PR" in capsys.readouterr().out
 
@@ -189,7 +196,7 @@ def test_free_text_existing_path_is_reviewed(monkeypatch, tmp_path):
     f.write_text("x = 1\n", encoding="utf-8")
     seen = {}
 
-    def fake_run_review(path, task, model=None, on_event=None):
+    def fake_run_review(path, task, model=None, lang="he", on_event=None):
         seen["path"], seen["task"] = path, task
         return _result()
 

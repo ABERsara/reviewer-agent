@@ -37,9 +37,9 @@ MISSING_KEY_MSG = "[ERROR] OPENROUTER_API_KEY is missing — add it to .env (see
 INPUT_ENDED_MSG = "[INFO] Input ended — exiting."
 
 HELP_TEXT = """Available commands:
-  review <path> [--task "<text>" | --task-file <path>] [--model <id>]
+  review <path> [--task "<text>" | --task-file <path>] [--model <id>] [--lang he|en]
                                      Full review of a Python file/folder
-  pr [--base <ref>] [--task "<text>" | --task-file <path>] [--model <id>] [--yes]
+  pr [--base <ref>] [--task "<text>" | --task-file <path>] [--model <id>] [--lang he|en] [--yes]
                                      Review the current branch's changes vs its base
   help | ?                           This help
   models                             The configured models (default / paid / judge)
@@ -51,8 +51,10 @@ Examples:
   review ./src --task-file task.txt --model openai/gpt-4o-mini
   pr                                 (run from inside a git repo) review your branch
   pr --base develop --yes            review vs develop, skip the approval prompts
+  pr --lang en                       write the report in English (default is Hebrew)
   Free text (e.g. just a path) is treated as a review request; an out-of-scope request is refused.
 
+The report is written in Hebrew by default (--lang en for English); the CLI itself stays English.
 For juniors: cd into your repo and run one command — `reviewer pr` — to get a review
 of exactly what your branch changes, before you open the pull request.
 
@@ -159,10 +161,10 @@ def _run_review_command(
             if not _is_existing_path(candidate):
                 _refuse_free_text(candidate, debug)
                 return
-            path, task, model = candidate, "", None
+            path, task, model, lang = candidate, "", None, "he"
         else:
-            path, task, model = parse_review_args(rest)
-        result = run_review(path, task, model=model, on_event=make_on_event())
+            path, task, model, lang = parse_review_args(rest)
+        result = run_review(path, task, model=model, lang=lang, on_event=make_on_event())
     except EOFError:
         # stdin ended while answering a HITL prompt — handled by the REPL loop, not here.
         raise
@@ -208,29 +210,32 @@ def _refuse_free_text(text: str, debug: bool) -> None:
     print(prompts.REFUSE_MESSAGE.format(reason=reason or fallback))
 
 
-def parse_review_args(rest: str) -> tuple[str, str, str | None]:
-    """Parse ``<path> [--task .. | --task-file ..] [--model ..]`` into (path, task, model).
+def parse_review_args(rest: str) -> tuple[str, str, str | None, str]:
+    """Parse ``<path> [--task .. | --task-file ..] [--model ..] [--lang ..]``.
 
-    Uses non-POSIX tokenising so Windows backslash paths survive, then strips the
-    surrounding quotes a quoted ``--task`` keeps.
+    Returns ``(path, task, model, lang)``. Uses non-POSIX tokenising so Windows
+    backslash paths survive, then strips the surrounding quotes a quoted ``--task`` keeps.
     """
     tokens = [_unquote(tok) for tok in shlex.split(rest, posix=False)]
     path: str | None = None
     task: str | None = None
     task_file: str | None = None
     model: str | None = None
+    lang = "he"
 
     i = 0
     while i < len(tokens):
         token = tokens[i]
-        if token in ("--task", "--task-file", "--model"):
+        if token in ("--task", "--task-file", "--model", "--lang"):
             value = _flag_value(tokens, i, token)
             if token == "--task":
                 task = value
             elif token == "--task-file":
                 task_file = value
-            else:
+            elif token == "--model":
                 model = value
+            else:
+                lang = value
             i += 2
         elif token == "--debug":
             i += 1
@@ -244,7 +249,7 @@ def parse_review_args(rest: str) -> tuple[str, str, str | None]:
         raise InputError("Missing path to a file/folder — use: review <path> [--task ...]")
     if task is None and task_file is not None:
         task = _read_task_file(task_file)
-    return path, task or "", model
+    return path, task or "", model, lang
 
 
 def _flag_value(tokens: list[str], i: int, flag: str) -> str:
@@ -295,6 +300,7 @@ def _run_pr_command(rest: str, debug: bool) -> None:
             task_file=opts["task_file"],
             model=opts["model"],
             base=opts["base"],
+            lang=opts["lang"],
             auto_approve=opts["yes"],
             on_event=make_on_event(),
             ask_task=None if opts["yes"] else input,
@@ -315,25 +321,27 @@ def _run_pr_command(rest: str, debug: bool) -> None:
 
 
 def parse_pr_args(rest: str) -> dict[str, Any]:
-    """Parse ``[--base ref] [--task .. | --task-file ..] [--model ..] [--yes]``."""
+    """Parse ``[--base ref] [--task .. | --task-file ..] [--model ..] [--lang ..] [--yes]``."""
     tokens = [_unquote(tok) for tok in shlex.split(rest, posix=False)]
     opts: dict[str, Any] = {
         "base": None,
         "task": None,
         "task_file": None,
         "model": None,
+        "lang": "he",
         "yes": False,
     }
     i = 0
     while i < len(tokens):
         token = tokens[i]
-        if token in ("--base", "--task", "--task-file", "--model"):
+        if token in ("--base", "--task", "--task-file", "--model", "--lang"):
             value = _flag_value(tokens, i, token)
             key = {
                 "--base": "base",
                 "--task": "task",
                 "--task-file": "task_file",
                 "--model": "model",
+                "--lang": "lang",
             }[token]
             opts[key] = value
             i += 2

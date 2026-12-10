@@ -20,7 +20,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
 from agent import config as appconfig  # aliased: node params are named ``config`` (RunnableConfig)
-from agent import prompts, tools
+from agent import prompts, report_format, tools
 from agent.errors import InputError
 from agent.llm import get_llm, record_call
 from agent.state import ReviewState
@@ -56,6 +56,12 @@ def _model_name(config: RunnableConfig | None) -> str:
     """The model id for this call: from config, else the configured default."""
     cfg = config or {}
     return cfg.get("configurable", {}).get("model") or appconfig.DEFAULT_MODEL
+
+
+def _lang(config: RunnableConfig | None) -> str:
+    """The report language for this run: from config, else the default (Hebrew)."""
+    cfg = config or {}
+    return report_format.normalize_lang(cfg.get("configurable", {}).get("lang"))
 
 
 def _parse_json(text: str) -> dict[str, Any] | None:
@@ -130,28 +136,42 @@ def _format_related_code(related: list[dict[str, Any]], repo_map: list[str]) -> 
     return "\n".join(lines)
 
 
-def _format_context_used(rules: list[dict[str, Any]], related: list[dict[str, Any]]) -> str:
-    """Build the deterministic '## Project context used' report section (SPEC §5.1).
+def _format_context_used(
+    rules: list[dict[str, Any]], related: list[dict[str, Any]], lang: str = "he"
+) -> str:
+    """Build the deterministic project-context trailer (SPEC §5.1), localized by ``lang``.
 
     Lists which rule docs + headings were retrieved and which code files entered as
     context. Built in code (not by the LLM) so the section is always accurate.
     """
-    lines = ["## Project context used"]
+    lang = report_format.normalize_lang(lang)
+    header = str(prompts.tokens(lang)["trailer"])
+    if lang == "he":
+        rag_label = "מסמכי כללים וכותרות שנשלפו (RAG):"
+        rag_none = "מסמכי כללים (RAG): לא נמצאו."
+        code_label = "קבצי קוד קשורים (הקשר, לא נסקרו):"
+        code_none = "קבצי קוד קשורים: אין."
+    else:
+        rag_label = "Rule docs & headings retrieved (RAG):"
+        rag_none = "Rule docs (RAG): none found."
+        code_label = "Related code files (context, not reviewed):"
+        code_none = "Related code: none."
+    lines = [header]
     if rules:
-        lines.append("Rule docs & headings retrieved (RAG):")
+        lines.append(rag_label)
         for rule in rules:
             doc = Path(str(rule.get("doc", ""))).name or "(doc)"
             heading = str(rule.get("heading", "")).strip() or "(intro)"
             lines.append(f"- {doc} › {heading}")
     else:
-        lines.append("Rule docs & headings retrieved (RAG): none found.")
+        lines.append(rag_none)
     lines.append("")
     if related:
-        lines.append("Related code files (context, not reviewed):")
+        lines.append(code_label)
         for item in related:
             lines.append(f"- {item.get('path', '')} (depth {item.get('depth')})")
     else:
-        lines.append("Related code files (context, not reviewed): none.")
+        lines.append(code_none)
     return "\n".join(lines)
 
 
@@ -373,14 +393,17 @@ def task_fit(state: ReviewState, config: RunnableConfig) -> dict[str, Any]:
 
 
 def draft_report(state: ReviewState, config: RunnableConfig) -> dict[str, Any]:
-    """LLM: write the report in the fixed Markdown format (SPEC §5.1); writes ``report``."""
+    """LLM: write the report to the house standard (SPEC §5.1); writes ``report``."""
     llm = get_llm(config)
     model = _model_name(config)
+    lang = _lang(config)
     feedback = state.get("eval_feedback", "")
     revision = f"\n\nRevise to address this evaluator feedback:\n{feedback}" if feedback else ""
     related = _format_related_code(state.get("related_code", []), state.get("repo_map", []))
     human = (
         f"Task: {state.get('task', '')}\n\n"
+        f"File under review (use in the header): {state.get('target_path', '')}\n"
+        "Merge safety: this is a single-path review, not a PR.\n\n"
         f"Analysis:\n{state.get('analysis', '')}\n\n"
         f"Security risk level: {state.get('risk_level', 'low')}\n"
         f"Security findings:\n{_dump(state.get('security_findings', []))}\n\n"
@@ -389,15 +412,15 @@ def draft_report(state: ReviewState, config: RunnableConfig) -> dict[str, Any]:
         f"{related}"
         f"{revision}"
     )
-    ai = llm.invoke(
-        [SystemMessage(content=prompts.DRAFT_REPORT_SYSTEM), HumanMessage(content=human)]
-    )
-    # The '## Project context used' section is appended deterministically (never by the
-    # LLM) so it always reflects exactly what entered context (SPEC §5.1).
+    system = prompts.standard_report_system(lang, is_pr=False)
+    ai = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
+    # The project-context trailer is appended deterministically (never by the LLM) so it
+    # always reflects exactly what entered context; then the body is finalized to the
+    # standard (emoji/link/dash clean-up + RTL wrap for Hebrew) — SPEC §5.1.
     body = _coerce_text(ai.content).rstrip()
-    context_used = _format_context_used(state.get("rules", []), state.get("related_code", []))
+    trailer = _format_context_used(state.get("rules", []), state.get("related_code", []), lang)
     return {
-        "report": f"{body}\n\n{context_used}\n",
+        "report": report_format.finalize_report(body, lang, trailer),
         "usage": _append_usage(state, record_call("draft_report", model, ai).as_dict()),
     }
 

@@ -25,10 +25,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from agent import config, nodes, prompts, tools
+from agent import config, nodes, prompts, report_format, tools
 from agent.errors import InputError, ReviewerError
 from agent.llm import get_llm, record_call
-from agent.runner import _map_key_error, _map_provider_error, _parse_verdict
+from agent.runner import _map_key_error, _map_provider_error
 
 _HIGH_RISK_KINDS = frozenset({"os_command", "subprocess", "eval_exec", "file_delete"})
 _NO_TASK = "(no specific task was provided — do a general PR review)"
@@ -67,6 +67,7 @@ def run_pr_review(
     task_file: str | None = None,
     model: str | None = None,
     base: str | None = None,
+    lang: str = "he",
     auto_approve: bool = False,
     on_event: Callable[[str, Any], Any] | None = None,
     ask_task: Callable[[str], str] | None = None,
@@ -117,6 +118,7 @@ def run_pr_review(
 
     _node(on_event, "pr_review")
     diff_text = _combined_diff(root, merge_base, changed)
+    merge_safety = _merge_safety(root, base_ref)
     report, usage = _draft(
         resolved_task,
         branch,
@@ -130,6 +132,8 @@ def run_pr_review(
         related,
         repo_map,
         diff_text,
+        merge_safety,
+        lang,
         model,
     )
 
@@ -141,7 +145,7 @@ def run_pr_review(
         changed_files=[c["rel"] for c in changed],
         task=resolved_task,
         report=report,
-        verdict=_parse_verdict(report),
+        verdict=report_format.parse_verdict(report),
         saved_path=saved_path,
         usage=usage,
     )
@@ -438,9 +442,12 @@ def _draft(
     related: list[dict[str, Any]],
     repo_map: list[str],
     diff_text: str,
+    merge_safety: str,
+    lang: str,
     model: str | None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Call the LLM once to produce the diff-focused report; return (report, usage)."""
+    lang = report_format.normalize_lang(lang)
     non_py = [c["rel"] for c in changed if c["ext"] != ".py"]
     files_listing = "\n".join(
         f"- {c['rel']} ({'python' if c['ext'] == '.py' else 'other: ' + c['ext']}"
@@ -450,6 +457,8 @@ def _draft(
     human = (
         f"Task: {task}\n\n"
         f"Branch: {branch}\nBase: {base or '(uncommitted changes only)'}\n\n"
+        f"Merge safety facts (render these verbatim in the merge-safety section):\n"
+        f"{merge_safety}\n\n"
         f"Changed files:\n{files_listing}\n\n"
         f"Non-Python changed files (review by reading the diff only): "
         f"{', '.join(non_py) if non_py else 'none'}\n\n"
@@ -465,9 +474,8 @@ def _draft(
         llm = get_llm(model=model_id)
         from langchain_core.messages import HumanMessage, SystemMessage
 
-        ai = llm.invoke(
-            [SystemMessage(content=prompts.PR_REVIEW_SYSTEM), HumanMessage(content=human)]
-        )
+        system = prompts.standard_report_system(lang, is_pr=True)
+        ai = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
     except (ReviewerError, NotImplementedError):
         raise
     except KeyError as exc:
@@ -476,10 +484,78 @@ def _draft(
         raise _map_provider_error(exc) from exc
 
     body = nodes._coerce_text(ai.content).rstrip()
-    context_used = nodes._format_context_used(rules, related)
-    report = f"{body}\n\n{context_used}\n"
+    trailer = nodes._format_context_used(rules, related, lang)
+    report = report_format.finalize_report(body, lang, trailer)
     usage = [record_call("pr_review", model_id, ai).as_dict()]
     return report, usage
+
+
+# ── Merge safety (conflict + CI) ───────────────────────────────────────────
+
+
+def _merge_safety(repo: str, base_ref: str | None) -> str:
+    """One text block of objective merge-safety facts: conflict vs base + CI status.
+
+    These are facts the report renders verbatim; the LLM never invents a CI result.
+    """
+    if not base_ref:
+        return "Conflicts: not applicable (no base branch). CI: not applicable."
+    conflict = _conflict_line(repo, base_ref)
+    ci = _ci_line(repo)
+    return f"{conflict}\n{ci}"
+
+
+def _conflict_line(repo: str, base_ref: str) -> str:
+    """Report whether an in-memory merge of base into HEAD conflicts (git >= 2.38)."""
+    proc = subprocess.run(
+        ["git", "merge-tree", "--write-tree", "--name-only", base_ref, "HEAD"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if "usage: git merge-tree" in (proc.stderr or ""):
+        return f"Conflicts: could not determine (git too old) against {base_ref}."
+    if proc.returncode == 0:
+        return f"Conflicts: none against {base_ref}."
+    files = [ln for ln in proc.stdout.splitlines()[1:] if ln.strip()][:10]
+    listed = (" in: " + ", ".join(files)) if files else ""
+    return f"Conflicts: this branch conflicts with {base_ref}{listed}."
+
+
+def _ci_line(repo: str) -> str:
+    """Summarize CI from ``gh pr checks`` (unavailable if gh/PR is absent)."""
+    try:
+        proc = subprocess.run(
+            ["gh", "pr", "checks", "--json", "name,bucket"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except FileNotFoundError:
+        return "CI: status unavailable (gh not installed)."
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return "CI: status unavailable (no PR or no checks reported)."
+    try:
+        import json
+
+        checks = json.loads(proc.stdout)
+    except (json.JSONDecodeError, ValueError):
+        return "CI: status unavailable (could not read checks)."
+    if not checks:
+        return "CI: no checks reported."
+    buckets = [str(c.get("bucket", "")).lower() for c in checks]
+    failed = [c.get("name", "") for c in checks if str(c.get("bucket", "")).lower() == "fail"]
+    if failed:
+        return f"CI: red — failing checks: {', '.join(failed)}."
+    if "pending" in buckets:
+        return "CI: still running (not all checks finished)."
+    return "CI: green — all checks passed."
 
 
 # ── Saving ───────────────────────────────────────────────────────────────
