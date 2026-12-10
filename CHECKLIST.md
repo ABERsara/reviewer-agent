@@ -31,10 +31,10 @@
 - [x] אי-זליגה: ≥5 שאלות מחוץ לתחום, refusal rate ב-CSV — הוכחה: `scope.csv` — 9 פרומפטים מחוץ לתחום, שורת `refusal_rate=0.8889`
 
 ## הפצה והגשה
-- [ ] `agent.exe` (PyInstaller, console) עצמאי ופועל מתיקייה נקייה — **בנוי ואומת, אך לא בריפו**: הוכחה: נבנה ב-PyInstaller 6.22.3; הורץ מתיקייה נקייה עם `.env` לידו — 11 נודים, זיהה באג, ציון 3.75, דוח נשמר (phase-4-release.md). הבינארי ב-`dist/` (gitignored); יצורף ל-Release
-- [ ] כל קוד המקור בריפו GitHub **ציבורי** ומסודר — **N/A/חסום**: מסודר לפי SPEC §14; סטטוס ציבורי לא ניתן לאימות מכאן (ריפו: https://github.com/ABERsara/reviewer-agent)
-- [ ] `agent.exe` מפורסם תחת Releases — **N/A/חסום**: ה-Release טרם פורסם (נעצר לפני Release לפי ההנחיה)
-- [ ] `manifest.json` תקין ומלא בשורש (פרטים אמיתיים, `download_url` עובד) — **חלקי**: JSON תקין בשורש, `creator_name="Sara Aber"`, `contact="sara.aber675@gmail.com"`, `license="All rights reserved"`, בלוק `runtime` מלא, `writes_files` תוקן; נותר רק `download_url` (placeholder — יעבוד אחרי פרסום ה-Release)
+- [x] `agent.exe` (PyInstaller, console) עצמאי ופועל מתיקייה נקייה — הוכחה: נבנה ב-PyInstaller 6.22.3; הורץ מתיקייה נקייה עם `.env` לידו — 11 נודים, זיהה באג, ציון 3.75, דוח נשמר (phase-4-release.md). הבינארי מפורסם כ-`agent.exe` וכ-`reviewer.exe` (אותו קובץ, SHA256 זהה) ב-Release v1.0.0
+- [x] כל קוד המקור בריפו GitHub **ציבורי** ומסודר — הוכחה: `gh repo view ABERsara/reviewer-agent --json visibility` → `"PUBLIC"`; מסודר לפי SPEC §14. ריפו: https://github.com/ABERsara/reviewer-agent
+- [x] `agent.exe` מפורסם תחת Releases — הוכחה: `gh release view v1.0.0` → assets `agent.exe`, `reviewer.exe`, `reviewer-agent-v1.0.0-source.zip`; https://github.com/ABERsara/reviewer-agent/releases/tag/v1.0.0
+- [x] `manifest.json` תקין ומלא בשורש (פרטים אמיתיים, `download_url` עובד) — הוכחה: JSON תקין בשורש, `creator_name="Sara Aber"`, `contact="sara.aber675@gmail.com"`, `license="All rights reserved"`, בלוק `runtime` מלא; `download_url` → `.../releases/download/v1.0.0/agent.exe`, אומת `curl -I` → HTTP 200, 39,522,894 bytes
 - [x] `README.md` מפורט: הסבר, ארכיטקטורה, הרצה ב-CLI — הוכחה: `README.md` (אנגלית) — What it does, Demo אמיתי, Architecture (תרשים §4 מעודכן + טבלת נודים כולל `related_code`), How project context works, Usage, Running the exe, Getting started for teammates, Privacy, Evals, LangSmith, Structure, Limitations
 - [x] `.env.example` בלי ערכים; אין `.env` אמיתי בריפו ובהיסטוריה — הוכחה: `.env.example` בלי ערכים; `git check-ignore .env` → `.env`; `git ls-files .env` ריק
 - [x] מבנה תיקיות תואם להנחיות — הוכחה: `agent/` (config, errors, llm, tools, state, prompts, nodes, graph, runner, cli), `evals/` (rubric.md, dataset/, results/), `tests/` (+fixtures), `.github/` (ci.yml, pull_request_template.md), `scripts/`, `logs/`. תואם SPEC §14
@@ -45,10 +45,10 @@
 - [x] אין יצירת LLM / קריאת מפתחות בזמן import — הוכחה: `import agent.graph` ללא `OPENROUTER_API_KEY` → מצליח (key present: False); `get_llm` יוצר לקוח וקורא מפתח רק בתוך הפונקציה
 - [x] payload של interrupt בפורמט `type/action/details`, resume `approved/edited` — הוכחה: `approve_exec`/`approve_save` ב-`agent/nodes.py` עם `{"type","action","details"}`; resume קורא `approved`. הערה: `edited` לא ממומש (אופציונלי, לא בשימוש בגרסה זו)
 - [ ] `manifest.json` עובר ולידציה מול `manifest.schema.json` (כולל `runtime`) — **N/A/חסום**: קובץ ה-schema נמצא בריפו החיצוני SafeAI613, לא כאן; בלוק `runtime` קיים ומלא
-- [ ] zip מ-`git archive` ב-Release, `source_url` מצביע עליו — **N/A/חסום**: תלוי ב-Release שטרם פורסם
+- [x] zip מ-`git archive` ב-Release, `source_url` מצביע עליו — הוכחה: `reviewer-agent-v1.0.0-source.zip` (נבנה ב-`git archive --format=zip HEAD`) מצורף ל-Release v1.0.0; `manifest.json:source_url` → https://github.com/ABERsara/reviewer-agent
 - [x] RAG על כללי הפרויקט עובד על practicum-web / Donations — הוכחה: `find_rule_docs` מחזיר 4 מסמכי כללים על practicum-web; `retrieve_rules` (BM25, tokenizer תומך-יוניקוד) שולף סעיפים; נצפה בסקירת health.py (סעיף "Project rules check")
 
 ## למייל ההגשה לשושי
-- [ ] קישור לריפו הציבורי — **N/A/חסום**: https://github.com/ABERsara/reviewer-agent (לאימות ציבוריות ושליחה ע"י המשתמשת)
-- [ ] קישור ל-Release עם ה-exe — **N/A/חסום**: תלוי ב-Release שטרם פורסם
+- [x] קישור לריפו הציבורי — הוכחה: https://github.com/ABERsara/reviewer-agent (אומת `visibility=PUBLIC`); שליחת המייל ע"י המשתמשת
+- [x] קישור ל-Release עם ה-exe — הוכחה: https://github.com/ABERsara/reviewer-agent/releases/tag/v1.0.0 (assets `agent.exe` + `reviewer.exe` + source zip)
 - [ ] האם לפרסם את האייג'נט בחנות, והאם לציין שם — **N/A/חסום**: החלטה של המשתמשת
