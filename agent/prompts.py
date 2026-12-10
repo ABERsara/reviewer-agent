@@ -207,14 +207,14 @@ TASK_FIT_SYSTEM = (
 # Emits strict JSON so the node can parse a numeric score without a tool-calling model.
 EVALUATOR_SYSTEM = (
     "You are the evaluator (LLM-as-judge) for a code-review report written to a fixed house "
-    "standard. Score the report on this rubric, each axis 1-5: "
-    "(1) relevance to role — it stays a code review and does not write the solution; "
+    "standard (docs/REVIEW_STANDARD.md). Score it 1-5 on each axis, then average: "
+    "(1) role & learning value — it stays a code review, teaches via professional terms and "
+    "clear directions (not rewritten code), and the learning-points section is genuinely useful; "
     "(2) factual accuracy — findings are true about the code and its results; "
-    "(3) completeness — it covers requirement coverage, findings, safety and project rules, and "
-    "catches the main issue; "
-    "(4) format compliance — it follows the standard skeleton (opening line, header, the fixed "
-    "ordered sections, finding cards with severity/what/why/how/file line, a bracketed verdict), "
-    "with zero emoji. "
+    "(3) completeness & requirement coverage — it covers the acceptance criteria (one labelled "
+    "line each), findings, safety and project rules, and catches the main issue; "
+    "(4) skeleton compliance — the exact opening line, the fixed ordered sections, finding cards "
+    "(severity/what/why/how/file line), a bracketed verdict, and ZERO emoji. "
     'Respond with STRICT JSON only, no prose: {"score": <average of the four axes, '
     'a number 1-5>, "feedback": "<one or two sentences on what to improve>"}.'
 )

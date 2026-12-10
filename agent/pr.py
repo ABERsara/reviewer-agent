@@ -349,16 +349,61 @@ def _maybe_run_tests(
     return _run_pytest_in_place(repo, config.EXEC_TIMEOUT_S)
 
 
+_NO_PYTEST_REASON = (
+    "No pytest found in the repo's .venv/venv or on PATH. Create a virtualenv and install the "
+    "dev dependencies, e.g. `python -m venv .venv` then `.venv/Scripts/pip install -r "
+    "requirements.txt` (or `pip install pytest`), and re-run."
+)
+
+
 def _run_pytest_in_place(repo: str, timeout: int) -> dict[str, Any]:
     """Run ``pytest -q`` in the repo itself (not a temp copy) with a timeout.
 
     A PR review runs in the user's own repo, so running in place avoids copying a
     whole repository (``.git``, ``node_modules``) and tests the real tree. Gated by HITL.
+    Prefers the reviewed repo's own virtualenv (where its deps are installed) over the
+    system Python; if no interpreter with pytest is found, skips with a clear how-to.
     """
-    python = tools._resolve_system_python()
+    python = _repo_pytest_python(repo)
     if python is None:
-        return {"status": "skipped", "reason": "No Python interpreter found to run the tests"}
+        return {"status": "skipped", "reason": _NO_PYTEST_REASON}
     return tools._run_in_subprocess([*python, "-m", "pytest", "-q"], cwd=repo, timeout=timeout)
+
+
+def _repo_pytest_python(repo: str) -> list[str] | None:
+    """Find a Python that has pytest: the repo's .venv/venv first, then the system Python.
+
+    The reviewed repo's own virtualenv is preferred because it has the project's
+    dependencies installed, so its tests can import the project — the system Python
+    usually cannot. Returns the interpreter argv, or ``None`` if none has pytest.
+    """
+    candidates = [
+        Path(repo) / ".venv" / "Scripts" / "python.exe",
+        Path(repo) / ".venv" / "bin" / "python",
+        Path(repo) / "venv" / "Scripts" / "python.exe",
+        Path(repo) / "venv" / "bin" / "python",
+    ]
+    for cand in candidates:
+        if cand.is_file() and _has_pytest([str(cand)]):
+            return [str(cand)]
+    system = tools._resolve_system_python()
+    if system is not None and _has_pytest(system):
+        return system
+    return None
+
+
+def _has_pytest(python_argv: list[str]) -> bool:
+    """True if ``python_argv`` can import pytest (quick probe, never raises)."""
+    try:
+        proc = subprocess.run(
+            [*python_argv, "-c", "import pytest"],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
 
 
 # ── Task resolution ──────────────────────────────────────────────────────
