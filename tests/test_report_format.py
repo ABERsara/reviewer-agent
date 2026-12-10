@@ -110,3 +110,22 @@ def test_finalize_report_injects_header_below_opening():
     header_at = out.index("**משימה:** x")
     section_at = out.index("## כיסוי דרישות")
     assert opening_at < header_at < section_at
+
+
+def test_inject_header_drops_model_preamble_before_first_section():
+    # The model ignored "no header" and wrote its own **משימה:** line + invented sections.
+    body = (
+        "### דוח סקירת קוד\n\n"
+        "**משימה:** model wrote this\n\n"
+        "## מה\nסיכום שהמודל המציא\n\n"
+        "## כיסוי דרישות\n- דרישה [מולא]\n\n"
+        "## הערכה כוללת\n[מוכן למיזוג]"
+    )
+    header = "**משימה:** real task  \n**כותבת:** Sara"
+    out = report_format.finalize_report(body, "he", "trailer", header=header)
+    assert "**כותבת:** Sara" in out
+    assert "model wrote this" not in out  # stray header line dropped
+    assert "## מה" not in out and "המציא" not in out  # invented preamble dropped
+    assert "## כיסוי דרישות" in out  # standard skeleton kept
+    # header sits directly before the first standard section
+    assert out.index("**כותבת:** Sara") < out.index("## כיסוי דרישות")

@@ -85,21 +85,30 @@ def finalize_report(body: str, lang: str, context_trailer: str, header: str | No
         text = feminize(text)
     text = _ensure_opening(text, str(t["opening"]))
     if header:
-        text = _inject_header(text, str(t["opening"]), header.strip())
+        first_section = str(t["sections"][0])  # type: ignore[index]
+        text = _inject_header(text, str(t["opening"]), header.strip(), first_section)
     full = f"{text}\n\n{context_trailer}".rstrip() + "\n"
     if lang == "he":
         return f'<div dir="rtl">\n\n{full}\n</div>\n'
     return full
 
 
-def _inject_header(text: str, opening: str, header: str) -> str:
-    """Place the deterministic header block immediately after the opening heading line."""
+def _inject_header(text: str, opening: str, header: str, first_section: str) -> str:
+    """Plant the deterministic header between the opening line and the first standard section.
+
+    Anything the model wrote between them (a stray ``**משימה:**`` line, an invented preamble)
+    is dropped, so the skeleton always reads: opening → header → the fixed sections. If the
+    first standard section is absent, the header is simply placed right after the opening.
+    """
     lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if line.strip() == opening:
-            rest = "\n".join(lines[i + 1 :]).lstrip("\n")
-            return f"{opening}\n\n{header}\n\n{rest}".rstrip() + "\n"
-    # No opening found (should not happen after _ensure_opening): prepend.
+    op_idx = next((i for i, ln in enumerate(lines) if ln.strip() == opening), None)
+    sec_idx = next((i for i, ln in enumerate(lines) if ln.strip().startswith(first_section)), None)
+    if op_idx is not None and sec_idx is not None and sec_idx > op_idx:
+        rest = "\n".join(lines[sec_idx:])
+        return f"{opening}\n\n{header}\n\n{rest}".rstrip() + "\n"
+    if op_idx is not None:
+        rest = "\n".join(lines[op_idx + 1 :]).lstrip("\n")
+        return f"{opening}\n\n{header}\n\n{rest}".rstrip() + "\n"
     return f"{opening}\n\n{header}\n\n{text}"
 
 
