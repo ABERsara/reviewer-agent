@@ -203,6 +203,35 @@ def test_pr_review_hitl_decline_skips_tests_and_save(tmp_path, monkeypatch):
     assert result.report  # the review itself still ran
 
 
+def test_repo_pytest_python_prefers_repo_venv(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "Scripts").mkdir(parents=True)
+    (repo / ".venv" / "Scripts" / "python.exe").write_text("")
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python").write_text("")
+    # pytest "exists" only in the repo venv.
+    monkeypatch.setattr(pr, "_has_pytest", lambda argv: ".venv" in argv[0])
+
+    out = pr._repo_pytest_python(str(repo))
+    assert out is not None and ".venv" in out[0]
+
+
+def test_repo_pytest_python_falls_back_to_system(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()  # no venv in the repo
+    monkeypatch.setattr(pr.tools, "_resolve_system_python", lambda: ["sys-python"])
+    monkeypatch.setattr(pr, "_has_pytest", lambda argv: True)
+
+    assert pr._repo_pytest_python(str(repo)) == ["sys-python"]
+
+
+def test_run_pytest_in_place_skips_with_howto_when_no_pytest(tmp_path, monkeypatch):
+    monkeypatch.setattr(pr, "_repo_pytest_python", lambda repo: None)
+    result = pr._run_pytest_in_place(str(tmp_path), timeout=5)
+    assert result["status"] == "skipped"
+    assert "pytest" in result["reason"]
+
+
 def test_pr_review_requires_git_repo(tmp_path):
     with pytest.raises(InputError):
         pr.run_pr_review(str(tmp_path))

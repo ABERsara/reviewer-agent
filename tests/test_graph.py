@@ -63,9 +63,9 @@ class _FakeReviewerChat(GenericFakeChatModel):
         if "scope gate" in system.lower():
             intent = "review" if self.in_scope else "other"
             content = json.dumps({"intent": intent, "reason": "classified for test"})
-        elif "rubric" in system:
+        elif "judge" in system:  # the evaluator prompt says "LLM-as-judge"
             content = json.dumps({"score": self.score, "feedback": "add more detail"})
-        elif "house standard" in system:
+        elif "house standard" in system:  # the draft/pr report prompt
             content = _REPORT_MD
         else:  # task_fit analysis
             content = f"Analysis of the task: {human[:40]}"
