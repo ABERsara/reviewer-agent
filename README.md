@@ -24,11 +24,12 @@ behind each finding so a junior developer can look it up.
 3. **Code execution (with approval)** — syntax check and lint run in-process (so they work
    inside the packaged `.exe`); tests and the code itself run in a **subprocess on a copy** of
    the code, in a temp directory, with a timeout.
-4. **Project-rules RAG** — if the reviewed repo has rule docs (`CONTRIBUTING.md`,
-   `CHECKLIST.md`, `README.md`, `SPEC.md`), they are chunked by heading and retrieved with BM25
-   (pure Python, works in the `.exe`), so the review cites the project's own conventions.
+4. **Project context (RAG + related code)** — the agent reads the reviewed repo's rule docs
+   (recursively) and retrieves the relevant ones with BM25, and it follows the reviewed file's
+   own imports to pull in the local code it depends on (the schema/service/model behind an
+   endpoint) as read-only context. See [How project context works](#how-project-context-works).
 5. **Task-fit + report** — an LLM judges logic bugs, gaps vs. the task and rule violations, then
-   drafts a fixed-format report.
+   drafts a fixed-format report (ending with a "Project context used" section).
 6. **Evaluator (LLM-as-judge)** — grades the draft against a rubric; if it scores below the
    threshold, the report is rewritten **once** (a bounded loop).
 7. **Save** — with your approval, the report is saved to `reports/<name>-<timestamp>.md`.
@@ -86,7 +87,7 @@ START → intake → scope_gate ─(out of scope)→ refuse → END
                security_scan → approve_exec [HITL] ─(No)→ project_rules
                                      │(Yes)
                                      ▼
-                                code_exec → project_rules → task_fit → draft_report → evaluator
+                  code_exec → project_rules → related_code → task_fit → draft_report → evaluator
                                                                           ▲              │
                                                                           └─(score<3.5, attempts<1 rewrite)
                                                                                          │(else)
@@ -105,7 +106,8 @@ START → intake → scope_gate ─(out of scope)→ refuse → END
 | `security_scan` | tool (GuardRail) | AST + regex scan; **never executes code** |
 | `approve_exec` | HITL | Asks before running; shows findings when risky |
 | `code_exec` | tool | Syntax + lint in-process; tests + run in a sandboxed subprocess copy |
-| `project_rules` | tool (RAG) | BM25 over the reviewed repo's rule docs |
+| `project_rules` | tool (RAG) | BM25 over the reviewed repo's rule docs (diversified across docs) |
+| `related_code` | tool (context) | Repo map + the local code the reviewed files import — context only, never reviewed |
 | `task_fit` | LLM | Logic bugs, gaps vs. task, rule violations |
 | `draft_report` | LLM | Fixed-format Markdown report |
 | `evaluator` | LLM-as-judge | Rubric score; triggers at most one rewrite |
@@ -124,8 +126,46 @@ created at import time — `get_llm(config)` is called inside a node.
   in-process), `run_tests`, `run_code` (subprocess with timeout on a temp copy). The system
   Python is resolved as `sys.executable` first (or the `py` launcher / `python` when packaged),
   skipping Windows Store alias stubs.
-- **Project-rules RAG** — `find_rule_docs` walks up to the repo root; `retrieve_rules` ranks
-  heading chunks with `rank_bm25`. Unicode-aware tokenizer, so Hebrew rule docs are indexed too.
+- **Project context (RAG + related code)** — `find_rule_docs` collects the repo's rule docs,
+  `retrieve_rules` ranks heading chunks with `rank_bm25` (Unicode-aware, so Hebrew rule docs are
+  indexed too), and `related_code` follows the reviewed file's imports to gather the local code
+  it depends on. See the next section.
+
+---
+
+## How project context works
+
+A good review is not just about one file — it is about how that file fits the project. Two tools
+give the agent that context, and both run **locally** (no extra network, pure Python, so they
+work inside the `.exe`):
+
+- **Rule docs (RAG).** `find_rule_docs` walks up to the repo root (`.git`) and collects, from the
+  repo of the code under review: every `.md`/`.txt` in the repo root, everything under `docs/`
+  (recursively), and every `README.*` in any subdirectory — skipping `node_modules`, `.venv`,
+  `.git`, `build`, `dist`, `__pycache__`. The RAG query is the task **plus the code's own
+  symbols** (imported module names, class names, function names), so retrieval is about *this*
+  code. `retrieve_rules` chunks each doc by heading, ranks with BM25, and **diversifies across
+  docs** — each rule doc with a relevant chunk contributes its best one before any single verbose
+  doc fills the remaining slots, so the project's spec and checklist are not crowded out. Top-k
+  and all caps are in `agent/config.py`.
+
+- **Related code.** `related_code` builds a *repo map* (the paths of every `.py` file) and then
+  parses the reviewed file's imports (AST) to resolve the **local** modules it depends on —
+  following them up to two levels deep. Absolute imports are matched by path suffix against the
+  repo map, so a `backend/`- or `src/`-layout repo works (e.g. `from app.schemas.forum import …`
+  resolves to `…/backend/app/schemas/forum.py`). This code is handed to the LLM clearly marked
+  **"CONTEXT — not under review"**: it is there to explain the reviewed file, never to be
+  reviewed or rewritten itself. Per-file, total-character and file-count budgets keep the context
+  bounded.
+
+Every report ends with a **"Project context used"** section — built deterministically in code,
+not by the LLM — listing exactly which rule docs + headings were retrieved and which code files
+entered as context, so you can always see what the review was based on.
+
+**Limitations.** Context gathering is lexical and local: BM25 is keyword-based (no embeddings),
+only the repo under `.git` is read, import resolution covers absolute and relative imports (not
+dynamic `importlib` or star-redirected names), and large files are truncated to fit the budget.
+If no rule docs or imports are found, the review simply proceeds without that context.
 
 ---
 
@@ -199,6 +239,51 @@ agent.exe
 
 The exe loads `.env` from its own directory (and from the current directory), so it works from a
 clean folder without a Python install.
+
+---
+
+## Getting started for teammates
+
+You do **not** need Python or this repo to run the reviewer — just the executable and your own
+API key:
+
+1. **Download `agent.exe`** from the project's GitHub **Releases** page and put it in a folder of
+   its own (for example `C:\reviewer\`).
+2. **Get a personal OpenRouter API key** at <https://openrouter.ai> (each person uses their own
+   key — do not share one). The free models cost nothing.
+3. **Create a `.env` file next to `agent.exe`** with a single line:
+   ```env
+   OPENROUTER_API_KEY=sk-or-your-own-key
+   ```
+4. **Double-click `agent.exe`** (or run it from a terminal). The first time, Windows SmartScreen
+   may warn that the publisher is unknown — click **More info → Run anyway** (the exe is
+   unsigned; that is expected for a course project).
+5. At the `reviewer>` prompt, type `help` for the commands, then
+   `review "C:\path\to\your_file.py" --task "what you want checked"`.
+
+> Keep your `.env` private — it holds your key. It is never bundled into the exe and never
+> committed to git.
+
+---
+
+## Privacy
+
+To review your code, the agent **sends the contents of the reviewed file(s), the local code they
+import, and relevant rule-doc excerpts to an LLM over the network**, via
+[OpenRouter](https://openrouter.ai), which forwards them to the selected model's provider. Be
+aware that:
+
+- **Your code leaves your machine.** Do not review files that contain real secrets, personal
+  data, or anything you may not share with a third-party API. The security scan will flag
+  hard-coded credentials, but it is a safeguard, not a guarantee — review what you send.
+- **Free models may log and retain requests.** Many free/community models on OpenRouter are
+  offered on the condition that prompts may be stored and used to improve the model. If that is
+  not acceptable, choose a paid model with `--model` and check that provider's data policy.
+- **Only code and rule-doc text are sent.** The agent does not transmit your API key to anywhere
+  other than OpenRouter, and it never uploads the generated report — the report is written only
+  to your local `reports/` folder.
+- **Tracing is opt-in.** LangSmith tracing is off unless you set `LANGSMITH_TRACING=true`; when
+  on, prompts and responses are also sent to LangSmith under your account.
 
 ---
 
@@ -281,4 +366,5 @@ Module dependency order (no upward imports):
 
 ## License
 
-MIT.
+All rights reserved. © 2026 Sara Aber. This code is published for review as a course final
+project; no license to use, copy, modify, or distribute it is granted.
