@@ -1,0 +1,203 @@
+"""Tests for the PR-review flow (``agent.pr``, SPEC §5.2).
+
+These build a real temporary git repo (base branch + a feature branch with a
+Python and a TypeScript change) and drive ``run_pr_review`` with a fake LLM and a
+stubbed test runner, so no network and no real pytest subprocess are needed.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from agent import pr
+from agent.errors import InputError
+
+# ── fakes ──────────────────────────────────────────────────────────────
+
+
+class _FakeMsg:
+    def __init__(self, content: str) -> None:
+        self.content = content
+        self.usage_metadata = {"input_tokens": 12, "output_tokens": 6, "total_tokens": 18}
+
+
+class _FakeLLM:
+    def __init__(self, content: str) -> None:
+        self._content = content
+
+    def invoke(self, _messages):
+        return _FakeMsg(self._content)
+
+
+_REPORT = (
+    "## Summary\nThe branch adds a divide helper and a TS util.\n"
+    "## Verdict (Ready for PR / Needs changes)\nNeeds changes\n"
+    "## Findings\n- high | calc.py:2 | no zero guard | ZeroDivisionError risk\n"
+    "## Project rules check\nok\n"
+    "## Tests & lint\nlint clean\n"
+    "## Terms to learn\n- guard clause\n"
+)
+
+
+def _patch_llm(monkeypatch):
+    monkeypatch.setattr(pr, "get_llm", lambda *a, **k: _FakeLLM(_REPORT))
+    # Do not spawn a real pytest subprocess inside the test run.
+    monkeypatch.setattr(
+        pr, "_run_pytest_in_place", lambda repo, timeout: {"status": "ok", "stdout": "1 passed"}
+    )
+
+
+# ── git fixture ────────────────────────────────────────────────────────
+
+
+def _git(repo, *args):
+    return subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def _make_repo(tmp_path):
+    """A repo on ``main`` with a feature branch that changes a .py and a .ts file."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "README.md").write_text("# demo\nlogic belongs in service, not router.\n")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    _git(repo, "branch", "-M", "main")
+
+    _git(repo, "checkout", "-qb", "feature/div")
+    # Change a Python file (committed) ...
+    (repo / "calc.py").write_text(
+        "def add(a, b):\n    return a + b\n\n\ndef div(a, b):\n    return a / b\n"
+    )
+    # ... add a new TypeScript file (committed) ...
+    (repo / "util.ts").write_text("export const two = (): number => 2;\n")
+    # ... and a lockfile that must be ignored.
+    (repo / "package-lock.json").write_text('{"lockfileVersion": 3}\n')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "add div + ts")
+    return str(repo)
+
+
+# ── pure helpers ─────────────────────────────────────────────────────────
+
+
+def test_is_reviewable_filters():
+    assert pr._is_reviewable("app/calc.py") is True
+    assert pr._is_reviewable("web/util.ts") is True
+    assert pr._is_reviewable("package-lock.json") is False
+    assert pr._is_reviewable("node_modules/x/index.js") is False
+    assert pr._is_reviewable("assets/logo.png") is False
+
+
+def test_safe_branch_name():
+    assert pr._safe("feature/div") == "feature-div"
+    assert pr._safe("") == "branch"
+
+
+# ── end to end on a temp repo ──────────────────────────────────────────
+
+
+def test_pr_review_happy_path(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path)
+    _patch_llm(monkeypatch)
+
+    result = pr.run_pr_review(repo, auto_approve=True, model="openai/gpt-4o-mini")
+
+    assert result.branch == "feature/div"
+    assert result.base == "main"
+    # The changed .py and .ts are reviewed; the lockfile is filtered out.
+    assert "calc.py" in result.changed_files
+    assert "util.ts" in result.changed_files
+    assert "package-lock.json" not in result.changed_files
+    assert result.verdict == "Needs changes"
+    assert "## Findings" in result.report
+    assert "## Project context used" in result.report  # appended deterministically
+    # Saved under .reviewer/reports and cost recorded.
+    assert result.saved_path and result.saved_path.endswith(".md")
+    assert result.usage and result.usage[0]["node"] == "pr_review"
+
+
+def test_pr_review_writes_git_exclude_and_saves_asked_task(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path)
+    _patch_llm(monkeypatch)
+    # No gh PR here, so the asked task is used and saved for next time.
+    monkeypatch.setattr(pr, "_gh_pr_task", lambda repo: None)
+
+    pr.run_pr_review(repo, auto_approve=True, ask_task=lambda _p: "check the division guard")
+
+    exclude = (tmp_path / "repo" / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+    assert ".reviewer/" in exclude
+    task_file = tmp_path / "repo" / ".reviewer" / "tasks" / "feature-div.md"
+    assert task_file.read_text(encoding="utf-8").strip() == "check the division guard"
+
+
+def test_pr_review_explicit_task_overrides_and_is_not_saved(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path)
+    _patch_llm(monkeypatch)
+
+    result = pr.run_pr_review(repo, task="explicit one-off task", auto_approve=True)
+
+    assert result.task == "explicit one-off task"
+    # An explicit --task is a per-run override, not persisted.
+    assert not (tmp_path / "repo" / ".reviewer" / "tasks" / "feature-div.md").exists()
+
+
+def test_pr_review_no_changes_returns_message(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path)
+    _patch_llm(monkeypatch)
+    # On main itself there is no diff versus the base branch (main) and nothing uncommitted.
+    _git(repo, "checkout", "-q", "main")
+
+    result = pr.run_pr_review(repo, auto_approve=True)
+    assert result.report == ""
+    assert "No reviewable changes" in result.message
+
+
+def test_pr_review_hitl_decline_skips_tests_and_save(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path)
+    _patch_llm(monkeypatch)
+    ran = {"tests": False}
+    monkeypatch.setattr(
+        pr, "_run_pytest_in_place", lambda repo, timeout: ran.__setitem__("tests", True) or {}
+    )
+
+    # on_event declines every HITL approval.
+    def decline(kind, payload):
+        if kind == "hitl":
+            return {"approved": False}
+        return None
+
+    result = pr.run_pr_review(repo, auto_approve=False, on_event=decline, task="t")
+    assert ran["tests"] is False  # tests gated behind HITL, declined
+    assert result.saved_path is None  # save gated behind HITL, declined
+    assert result.report  # the review itself still ran
+
+
+def test_pr_review_requires_git_repo(tmp_path):
+    with pytest.raises(InputError):
+        pr.run_pr_review(str(tmp_path))
+
+
+def test_pr_review_bad_base_ref_raises(tmp_path, monkeypatch):
+    repo = _make_repo(tmp_path)
+    _patch_llm(monkeypatch)
+    with pytest.raises(InputError):
+        pr.run_pr_review(repo, base="origin/does-not-exist", auto_approve=True)

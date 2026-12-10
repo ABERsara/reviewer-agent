@@ -200,45 +200,76 @@ python -m agent.cli
 
 | Command | What it does |
 |---|---|
-| `review <path> [--task "<text>" \| --task-file <path>] [--model <id>]` | Run a full review |
+| `review <path> [--task "<text>" \| --task-file <path>] [--model <id>]` | Run a full review of a file/folder |
+| `pr [--base <ref>] [--task "<text>" \| --task-file <path>] [--model <id>] [--yes]` | Review the current branch's changes vs its base |
 | `help` / `?` | Usage, examples, command list |
 | `models` | Show the configured models (default / paid / judge) |
 | `summary [path]` | Export a text summary of this session |
 | `exit` / `quit` | Leave |
 | *free text* | Treated as a review request; out-of-scope text is refused |
 
+All output (banner, help, errors, HITL prompts, refusals, cost table, report) is in **English**.
+A task description written in Hebrew (or any language) is still accepted.
+
 Examples:
 
 ```text
 review C:\code\app.py --task "validate the input handling"
 review ./src --task-file task.txt --model openai/gpt-4o-mini
+pr
+pr --base develop --yes
+```
+
+### For juniors: one command before you open a PR
+
+`cd` into your repo, switch to your branch, and run **one command**:
+
+```bash
+reviewer pr
+```
+
+It figures out your base branch, collects exactly what your branch changes (committed,
+uncommitted, and new files), and reviews **only the changed lines** — with the rest of the
+repo and your project's rule docs as context. Python changes are run (lint + tests, after a
+quick approval); other languages (JS/TS/SQL/HTML/CSS/…) are reviewed from the diff. The task
+is read from the GitHub PR if there is one (`gh pr view`), otherwise it asks you once and
+remembers it. The report is saved under `.reviewer/reports/` (kept out of git automatically).
+Add `--yes` to skip the approval prompts, `--base <ref>` to compare against a different branch.
+
+You can also run it without entering the prompt:
+
+```bash
+reviewer.exe pr            # one-shot: review this repo's branch and exit
 ```
 
 ---
 
 ## Running the exe
 
-Build a one-file console executable (output in `dist/agent.exe`):
+Build a one-file console executable (output in `dist/reviewer.exe`):
 
 ```bash
-pyinstaller --onefile --console --name agent --paths . --clean --noconfirm scripts/agent_entry.py
+pyinstaller --onefile --console --name reviewer --paths . --clean --noconfirm scripts/agent_entry.py
 ```
 
 Then run it from any folder with a `.env` **next to the exe**:
 
 ```text
 dist\
-  agent.exe
+  reviewer.exe
   .env          ← OPENROUTER_API_KEY=...
 ```
 
 ```bash
 cd dist
-agent.exe
+reviewer.exe          # interactive prompt
+reviewer.exe pr       # one-shot: review the current directory's branch and exit
 ```
 
 The exe loads `.env` from its own directory (and from the current directory), so it works from a
-clean folder without a Python install.
+clean folder without a Python install. To review a PR, run `reviewer.exe pr` from inside the repo
+you want reviewed (the `.env` is still read from beside the exe, so keep the exe + `.env` on your PATH
+or pass the full path to it).
 
 ---
 
@@ -247,19 +278,20 @@ clean folder without a Python install.
 You do **not** need Python or this repo to run the reviewer — just the executable and your own
 API key:
 
-1. **Download `agent.exe`** from the project's GitHub **Releases** page and put it in a folder of
+1. **Download `reviewer.exe`** from the project's GitHub **Releases** page and put it in a folder of
    its own (for example `C:\reviewer\`).
 2. **Get a personal OpenRouter API key** at <https://openrouter.ai> (each person uses their own
    key — do not share one). The free models cost nothing.
-3. **Create a `.env` file next to `agent.exe`** with a single line:
+3. **Create a `.env` file next to `reviewer.exe`** with a single line:
    ```env
    OPENROUTER_API_KEY=sk-or-your-own-key
    ```
-4. **Double-click `agent.exe`** (or run it from a terminal). The first time, Windows SmartScreen
+4. **Double-click `reviewer.exe`** (or run it from a terminal). The first time, Windows SmartScreen
    may warn that the publisher is unknown — click **More info → Run anyway** (the exe is
    unsigned; that is expected for a course project).
 5. At the `reviewer>` prompt, type `help` for the commands, then
-   `review "C:\path\to\your_file.py" --task "what you want checked"`.
+   `review "C:\path\to\your_file.py" --task "what you want checked"` — or `cd` into a repo and run
+   `reviewer.exe pr` to review your current branch before opening a pull request.
 
 > Keep your `.env` private — it holds your key. It is never bundled into the exe and never
 > committed to git.

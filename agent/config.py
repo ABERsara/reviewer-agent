@@ -94,3 +94,25 @@ RELATED_CODE_MAX_DEPTH = 2  # how far to follow local imports from the reviewed 
 RELATED_CODE_MAX_FILES = 20  # most resolved local files to include as context
 RELATED_CODE_MAX_CHARS = 60_000  # total characters of related-code content read
 RELATED_CODE_MAX_FILE_CHARS = 8_000  # per-file cap so one huge module can't crowd others
+
+# ── PR review ("reviewer pr", SPEC §5.2) ───────────────────────────────
+# Changed files with these extensions are reviewed; anything else (binaries,
+# images, data) is ignored. Python is executed; the rest are reviewed by diff only.
+PR_REVIEWABLE_EXTS = frozenset(
+    {".py", ".js", ".jsx", ".ts", ".tsx", ".sql", ".html", ".css", ".md", ".json", ".yaml", ".yml"}
+)
+# Lockfiles: changed often, never worth reviewing line by line (compared lowercased).
+PR_SKIP_FILENAMES = frozenset(
+    {
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "poetry.lock",
+        "pipfile.lock",
+        "composer.lock",
+    }
+)
+# Branch names tried as the PR base when origin/HEAD is not set and no --base is given.
+PR_BASE_CANDIDATES = ("main", "master", "develop")
+PR_DIFF_MAX_CHARS = 40_000  # total diff characters sent to the LLM
+PR_DIFF_MAX_FILE_CHARS = 8_000  # per-file diff cap so one big file can't crowd the rest
