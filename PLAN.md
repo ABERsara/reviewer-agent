@@ -11,7 +11,8 @@ START
  → security_scan   [GuardRail] סריקה סטטית. ממצאים מסוכנים → approve_exec (HITL Y/N)
  → approve_exec    [HITL interrupt] "להריץ את הקוד? [Y/N]"  (N → מדלגים על הרצה, ממשיכים)
  → code_exec       [Tool] syntax + lint + pytest/הרצה עם timeout
- → project_rules   [RAG] איתור CONTRIBUTING/CHECKLIST/SPEC בריפו של הקוד + שליפת כללים רלוונטיים
+ → project_rules   [RAG] איתור מסמכי כללים בריפו של הקוד (רקורסיבי) + שליפת כללים רלוונטיים (query = משימה + סמלי הקוד)
+ → related_code    [CONTEXT] מפת ריפו + הקבצים המקומיים שהקוד הנסקר מייבא (עד עומק 2) — הקשר בלבד, לא נסקר
  → task_fit        [LLM] האם הקוד עונה על המשימה ועל כללי הפרויקט? פערים, באגים לוגיים, איכות
  → draft_report    [LLM] ניסוח דוח: סיכום, ממצאים לפי חומרה, הצעות, מונחים לחיזוק
  → evaluator       [LLM judge] ציון 1–5 לפי rubric; < 3.5 → חזרה ל-draft_report (פעם אחת)

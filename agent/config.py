@@ -59,3 +59,38 @@ EXEC_TIMEOUT_S = 30
 # intake validation (SPEC §5): max number of files and max file size (bytes).
 MAX_FILES = 50
 MAX_BYTES = 1_000_000
+
+# ── Project context: rule-docs RAG + related code (SPEC §6, §7) ────────
+# How many rule-doc chunks the project_rules RAG retrieves (BM25 top-k). SPEC §6.
+RAG_TOP_K = 8
+
+# find_rule_docs caps: most rule docs to collect, and the largest doc (bytes) to read.
+RULE_DOCS_MAX_FILES = 40
+RULE_DOCS_MAX_BYTES = 500_000
+
+# Directory names never descended into when collecting docs or mapping the repo.
+# Kept here (not inlined) so the exclusion set is one source of truth (CONTRIBUTING §4).
+CONTEXT_EXCLUDE_DIRS = frozenset(
+    {
+        "node_modules",
+        ".venv",
+        "venv",
+        ".git",
+        "build",
+        "dist",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".idea",
+        ".vscode",
+    }
+)
+
+# related_code node (SPEC §5): repo map of every .py path, plus the local files the
+# reviewed code imports, followed up to a bounded depth with file/char budgets.
+REPO_MAP_MAX_FILES = 400  # cap on the listed .py paths (paths only, no content)
+RELATED_CODE_MAX_DEPTH = 2  # how far to follow local imports from the reviewed files
+RELATED_CODE_MAX_FILES = 20  # most resolved local files to include as context
+RELATED_CODE_MAX_CHARS = 60_000  # total characters of related-code content read
+RELATED_CODE_MAX_FILE_CHARS = 8_000  # per-file cap so one huge module can't crowd others

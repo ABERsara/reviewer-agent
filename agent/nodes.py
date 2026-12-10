@@ -107,6 +107,54 @@ def _read_sources(files: list[str]) -> str:
     return "\n\n".join(blocks)
 
 
+def _format_related_code(related: list[dict[str, Any]], repo_map: list[str]) -> str:
+    """Render the related-code context for an LLM prompt (clearly marked NOT under review).
+
+    Shows a short repo map (paths only) and the imported local files' contents. The
+    label makes the boundary explicit so the model treats these as context, not targets.
+    """
+    if not related and not repo_map:
+        return "(no related local code found)"
+    lines: list[str] = [
+        "CONTEXT — the following is NOT under review; use it only to understand the code."
+    ]
+    if repo_map:
+        shown = repo_map[:40]
+        lines.append(f"\nRepo map ({len(repo_map)} Python files, showing {len(shown)}):")
+        lines.extend(f"- {p}" for p in shown)
+    for item in related:
+        lines.append(
+            f"\n### CONTEXT FILE (depth {item.get('depth')}): {item.get('path', '')}\n"
+            f"```python\n{item.get('content', '')}\n```"
+        )
+    return "\n".join(lines)
+
+
+def _format_context_used(rules: list[dict[str, Any]], related: list[dict[str, Any]]) -> str:
+    """Build the deterministic '## Project context used' report section (SPEC §5.1).
+
+    Lists which rule docs + headings were retrieved and which code files entered as
+    context. Built in code (not by the LLM) so the section is always accurate.
+    """
+    lines = ["## Project context used"]
+    if rules:
+        lines.append("Rule docs & headings retrieved (RAG):")
+        for rule in rules:
+            doc = Path(str(rule.get("doc", ""))).name or "(doc)"
+            heading = str(rule.get("heading", "")).strip() or "(intro)"
+            lines.append(f"- {doc} › {heading}")
+    else:
+        lines.append("Rule docs & headings retrieved (RAG): none found.")
+    lines.append("")
+    if related:
+        lines.append("Related code files (context, not reviewed):")
+        for item in related:
+            lines.append(f"- {item.get('path', '')} (depth {item.get('depth')})")
+    else:
+        lines.append("Related code files (context, not reviewed): none.")
+    return "\n".join(lines)
+
+
 # ── Nodes (SPEC §5) ────────────────────────────────────────────────────
 
 
@@ -277,22 +325,44 @@ def code_exec(state: ReviewState) -> dict[str, Any]:
 
 
 def project_rules(state: ReviewState) -> dict[str, Any]:
-    """RAG over the reviewed repo's rule docs; writes ``rules`` (empty if none)."""
+    """RAG over the reviewed repo's rule docs; writes ``rules`` (empty if none).
+
+    The query is the task enriched with the code's own symbols (imports, classes,
+    functions) so retrieval is about *this* code, not just the task text (SPEC §6).
+    """
     docs = tools.find_rule_docs(state.get("target_path", ""))
     if not docs:
         return {"rules": []}
-    query = state.get("task", "") or "python code review conventions"
-    return {"rules": tools.retrieve_rules(query, docs)}
+    query = (
+        tools.build_rag_query(state.get("task", ""), state.get("files", []))
+        or "python code review conventions"
+    )
+    return {"rules": tools.retrieve_rules(query, docs, k=appconfig.RAG_TOP_K)}
+
+
+def related_code(state: ReviewState) -> dict[str, Any]:
+    """CONTEXT gathering (SPEC §5): a repo map + the local code the reviewed files import.
+
+    Writes ``repo_map`` (paths of every ``.py`` in the repo) and ``related_code`` (the
+    local files reachable from the reviewed code's imports, up to a bounded depth with
+    file/char budgets). This is passed to the LLM as context, never reviewed itself.
+    """
+    target = state.get("target_path", "")
+    repo_map = tools.list_repo_py_files(target)
+    related = tools.collect_related_code(state.get("files", []), repo_map)
+    return {"repo_map": repo_map, "related_code": related}
 
 
 def task_fit(state: ReviewState, config: RunnableConfig) -> dict[str, Any]:
     """LLM: logic bugs, gaps vs task, rule violations; writes ``analysis``."""
     llm = get_llm(config)
     model = _model_name(config)
+    related = _format_related_code(state.get("related_code", []), state.get("repo_map", []))
     human = (
         f"Task: {state.get('task', '')}\n\n"
         f"Execution results (syntax/lint/tests/run):\n{_dump(state.get('exec_results', {}))}\n\n"
         f"Project rules:\n{_dump(state.get('rules', []))}\n\n"
+        f"{related}\n\n"
         f"Code under review:\n{_read_sources(state.get('files', []))}"
     )
     ai = llm.invoke([SystemMessage(content=prompts.TASK_FIT_SYSTEM), HumanMessage(content=human)])
@@ -308,20 +378,26 @@ def draft_report(state: ReviewState, config: RunnableConfig) -> dict[str, Any]:
     model = _model_name(config)
     feedback = state.get("eval_feedback", "")
     revision = f"\n\nRevise to address this evaluator feedback:\n{feedback}" if feedback else ""
+    related = _format_related_code(state.get("related_code", []), state.get("repo_map", []))
     human = (
         f"Task: {state.get('task', '')}\n\n"
         f"Analysis:\n{state.get('analysis', '')}\n\n"
         f"Security risk level: {state.get('risk_level', 'low')}\n"
         f"Security findings:\n{_dump(state.get('security_findings', []))}\n\n"
         f"Execution results:\n{_dump(state.get('exec_results', {}))}\n\n"
-        f"Project rules:\n{_dump(state.get('rules', []))}"
+        f"Project rules:\n{_dump(state.get('rules', []))}\n\n"
+        f"{related}"
         f"{revision}"
     )
     ai = llm.invoke(
         [SystemMessage(content=prompts.DRAFT_REPORT_SYSTEM), HumanMessage(content=human)]
     )
+    # The '## Project context used' section is appended deterministically (never by the
+    # LLM) so it always reflects exactly what entered context (SPEC §5.1).
+    body = _coerce_text(ai.content).rstrip()
+    context_used = _format_context_used(state.get("rules", []), state.get("related_code", []))
     return {
-        "report": _coerce_text(ai.content),
+        "report": f"{body}\n\n{context_used}\n",
         "usage": _append_usage(state, record_call("draft_report", model, ai).as_dict()),
     }
 

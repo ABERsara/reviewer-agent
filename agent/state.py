@@ -26,6 +26,8 @@ class ReviewState(MessagesState, total=False):
     exec_approved: bool
     exec_results: dict[str, Any]
     rules: list[dict[str, Any]]
+    repo_map: list[str]
+    related_code: list[dict[str, Any]]
     analysis: str
     report: str
     score: float
