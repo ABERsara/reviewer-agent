@@ -9,6 +9,7 @@ always on a throwaway copy with a timeout. The tools here never reach the networ
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shutil
 import subprocess
@@ -18,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from rank_bm25 import BM25Okapi
+
+from agent import config
 
 # ── Security scan: classification tables ──────────────────────────────
 # Dotted call names mapped to a finding kind. Bare builtins (eval/exec) have no dot.
@@ -293,8 +296,9 @@ def run_code(target_path: str, timeout: int) -> dict[str, Any]:
         return _run_in_subprocess([*python, copied], cwd=tmp, timeout=timeout)
 
 
-# ── Project-rules RAG ─────────────────────────────────────────────────
-_RULE_DOC_NAMES = ("CONTRIBUTING.md", "CHECKLIST.md", "SPEC.md", "README.md")
+# ── Repo discovery: rule docs, repo map, related code ─────────────────
+# Extensions that count as a "rule / documentation" file.
+_RULE_DOC_EXTS = (".md", ".txt")
 
 
 def _find_repo_root(start: Path) -> Path | None:
@@ -305,28 +309,292 @@ def _find_repo_root(start: Path) -> Path | None:
     return None
 
 
-def find_rule_docs(path: str) -> list[str]:
-    """Walk up to the repo root (``.git``) and collect rule docs (CONTRIBUTING/CHECKLIST/...).
-
-    Searches the repo root and its ``docs/`` subdirectory. If no repo root is found,
-    falls back to the starting directory. Returns absolute paths; empty if none exist.
-    """
+def _repo_root_for(path: str) -> Path:
+    """The repo root (``.git``) above ``path``, or the starting directory if none."""
     start = Path(path).resolve()
     start_dir = start if start.is_dir() else start.parent
-    root = _find_repo_root(start_dir) or start_dir
-    search_dirs = [root, root / "docs"]
+    return _find_repo_root(start_dir) or start_dir
+
+
+def _exclude_dirs() -> frozenset[str]:
+    """Directory names never descended into (config is the single source of truth)."""
+    return config.CONTEXT_EXCLUDE_DIRS
+
+
+def _walk_files(base: Path, exclude: frozenset[str]):
+    """Yield every file under ``base`` (recursive), pruning excluded directory names.
+
+    Directories are walked in sorted order so results are deterministic across runs.
+    """
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(d for d in dirnames if d not in exclude)
+        for name in sorted(filenames):
+            yield Path(dirpath) / name
+
+
+def find_rule_docs(path: str, max_files: int | None = None) -> list[str]:
+    """Collect the project's rule / documentation files near the reviewed code.
+
+    Walks up to the repo root (``.git``) and gathers, in priority order:
+    1. every ``.md`` / ``.txt`` file in the repo root (top level),
+    2. every ``.md`` / ``.txt`` file under ``docs/`` (recursive),
+    3. every ``README.*`` (``.md``/``.txt``) in any subdirectory (recursive).
+
+    Excluded directories (``node_modules``, ``.venv``, ``.git``, ``build`` ...) are
+    skipped. Returns absolute paths (de-duplicated), capped at ``max_files``
+    (``config.RULE_DOCS_MAX_FILES`` by default). Empty if nothing is found.
+    """
+    cap = config.RULE_DOCS_MAX_FILES if max_files is None else max_files
+    root = _repo_root_for(path)
+    exclude = _exclude_dirs()
 
     found: list[str] = []
     seen: set[str] = set()
-    for directory in search_dirs:
-        for name in _RULE_DOC_NAMES:
-            candidate = directory / name
-            if candidate.is_file():
-                resolved = str(candidate.resolve())
-                if resolved not in seen:
-                    seen.add(resolved)
-                    found.append(resolved)
-    return found
+
+    def _add(candidate: Path) -> None:
+        if candidate.is_file():
+            resolved = str(candidate.resolve())
+            if resolved not in seen:
+                seen.add(resolved)
+                found.append(resolved)
+
+    # 1. Root-level docs (top level only).
+    for entry in sorted(p for p in root.iterdir() if p.is_file()):
+        if entry.suffix.lower() in _RULE_DOC_EXTS:
+            _add(entry)
+
+    # 2. docs/ recursively.
+    docs_dir = root / "docs"
+    if docs_dir.is_dir():
+        for file in _walk_files(docs_dir, exclude):
+            if file.suffix.lower() in _RULE_DOC_EXTS:
+                _add(file)
+
+    # 3. README.* anywhere in the tree (subdirectory readmes).
+    for file in _walk_files(root, exclude):
+        if file.stem.lower() == "readme" and file.suffix.lower() in _RULE_DOC_EXTS:
+            _add(file)
+
+    return found[:cap] if cap >= 0 else found
+
+
+def list_repo_py_files(path: str, max_files: int | None = None) -> list[str]:
+    """Return a repo map: absolute paths of every ``.py`` file in the repo (paths only).
+
+    Walks the repo root (``.git`` above ``path``), pruning excluded directories, and
+    returns up to ``max_files`` paths (``config.REPO_MAP_MAX_FILES`` by default),
+    sorted. No file contents are read.
+    """
+    cap = config.REPO_MAP_MAX_FILES if max_files is None else max_files
+    root = _repo_root_for(path)
+    exclude = _exclude_dirs()
+    files = [str(f.resolve()) for f in _walk_files(root, exclude) if f.suffix == ".py"]
+    files = sorted(set(files))
+    return files[:cap] if cap >= 0 else files
+
+
+# ── Symbols (for the RAG query) and import resolution (related code) ───
+
+
+def extract_symbols(files: list[str]) -> dict[str, list[str]]:
+    """Extract import, class and function names from the reviewed files (via AST).
+
+    Used to enrich the RAG query so retrieval is about *this* code, not just the task.
+    Returns ``{"imports": [...], "classes": [...], "functions": [...]}`` (de-duplicated,
+    order preserved). Unreadable / unparseable files are skipped.
+    """
+    imports: list[str] = []
+    classes: list[str] = []
+    functions: list[str] = []
+
+    for file in files:
+        try:
+            tree = ast.parse(_read_text(file), filename=file)
+        except (OSError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                classes.append(node.name)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                functions.append(node.name)
+            elif isinstance(node, ast.Import):
+                imports.extend(alias.name.split(".")[-1] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.append(node.module.split(".")[-1])
+
+    def _dedupe(items: list[str]) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in items:
+            if item and item not in seen:
+                seen.add(item)
+                out.append(item)
+        return out
+
+    return {
+        "imports": _dedupe(imports),
+        "classes": _dedupe(classes),
+        "functions": _dedupe(functions),
+    }
+
+
+def build_rag_query(task: str, files: list[str]) -> str:
+    """Build the project-rules RAG query from the task plus the code's own symbols.
+
+    Query = task + imported module names + class names + function names. This makes
+    retrieval about the reviewed code (its layers, models, services), not only the task.
+    """
+    symbols = extract_symbols(files)
+    parts = [task.strip()] if task and task.strip() else []
+    parts += symbols["imports"] + symbols["classes"] + symbols["functions"]
+    return " ".join(p for p in parts if p).strip()
+
+
+def _norm(path: str) -> str:
+    """Normalise a path for comparison: absolute, forward slashes, lower drive."""
+    resolved = os.path.normcase(os.path.abspath(path))
+    return resolved.replace("\\", "/")
+
+
+def _import_targets(tree: ast.AST) -> list[tuple[int, str]]:
+    """Collect ``(level, dotted)`` import targets from a parsed module.
+
+    ``level`` is 0 for an absolute import and >0 for a relative one. For
+    ``from pkg import name`` we also emit ``pkg.name`` so a submodule imported by name
+    (e.g. ``from app.services import forum_service``) can be resolved to its file.
+    """
+    targets: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            targets.extend((0, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            level = node.level or 0
+            module = node.module or ""
+            if module:
+                targets.append((level, module))
+            for alias in node.names:
+                if alias.name and alias.name != "*":
+                    combined = f"{module}.{alias.name}" if module else alias.name
+                    targets.append((level, combined))
+    return targets
+
+
+def _match_absolute(dotted: str, repo_norm: dict[str, str]) -> list[str]:
+    """Resolve an absolute dotted module to repo files by suffix-matching the repo map.
+
+    Handles src-/backend-layout repos (``app.schemas.forum`` lives at
+    ``<repo>/backend/app/schemas/forum.py``) by matching the path *suffix*.
+    """
+    if not dotted:
+        return []
+    frag = "/".join(dotted.split("."))
+    mod, pkg = f"{frag}.py", f"{frag}/__init__.py"
+    out: list[str] = []
+    for norm, original in repo_norm.items():
+        if norm.endswith("/" + mod) or norm == mod or norm.endswith("/" + pkg) or norm == pkg:
+            out.append(original)
+    return out
+
+
+def _match_relative(file: str, level: int, dotted: str) -> list[str]:
+    """Resolve a relative import (``from . import x``) against the file's directory."""
+    base = Path(file).resolve().parent
+    for _ in range(max(0, level - 1)):
+        base = base.parent
+    if dotted:
+        base = base.joinpath(*dotted.split("."))
+    candidates = [base.with_suffix(".py"), base / "__init__.py"]
+    return [str(c) for c in candidates if c.is_file()]
+
+
+def _resolve_imports_to_files(file: str, repo_norm: dict[str, str]) -> list[str]:
+    """Return the local repo files that ``file`` imports (absolute + relative)."""
+    try:
+        tree = ast.parse(_read_text(file), filename=file)
+    except (OSError, SyntaxError):
+        return []
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for level, dotted in _import_targets(tree):
+        if level:
+            matches = _match_relative(file, level, dotted)
+        else:
+            matches = _match_absolute(dotted, repo_norm)
+        for match in matches:
+            key = _norm(match)
+            if key not in seen:
+                seen.add(key)
+                resolved.append(match)
+    return resolved
+
+
+def collect_related_code(
+    files: list[str],
+    repo_map: list[str],
+    max_files: int | None = None,
+    max_chars: int | None = None,
+    max_depth: int | None = None,
+    max_file_chars: int | None = None,
+) -> list[dict[str, Any]]:
+    """Follow the reviewed files' local imports up to ``max_depth`` and read them.
+
+    Breadth-first from the reviewed files (depth 0): their imports become depth 1, those
+    files' imports become depth 2, and so on. Only files already in ``repo_map`` (or
+    reachable relative imports) are followed, so nothing outside the repo is read. The
+    reviewed files themselves are never included (they are under review, not context).
+
+    Three budgets keep context bounded (``config.RELATED_CODE_*`` by default):
+    ``max_file_chars`` caps each file so one huge module cannot crowd the others out,
+    ``max_chars`` caps the total, and ``max_files`` caps the count. ``truncated`` marks a
+    file that was cut to fit. Returns ``[{path, depth, via, content, truncated}]``.
+    """
+    file_cap = config.RELATED_CODE_MAX_FILES if max_files is None else max_files
+    char_cap = config.RELATED_CODE_MAX_CHARS if max_chars is None else max_chars
+    depth_cap = config.RELATED_CODE_MAX_DEPTH if max_depth is None else max_depth
+    per_file = config.RELATED_CODE_MAX_FILE_CHARS if max_file_chars is None else max_file_chars
+
+    repo_norm = {_norm(p): p for p in repo_map}
+    seen: set[str] = {_norm(f) for f in files}
+    results: list[dict[str, Any]] = []
+    total_chars = 0
+    current = list(files)
+
+    for depth in range(1, depth_cap + 1):
+        next_level: list[str] = []
+        for src in current:
+            for target in _resolve_imports_to_files(src, repo_norm):
+                key = _norm(target)
+                if key in seen:
+                    continue
+                seen.add(key)
+                try:
+                    content = _read_text(target)
+                except OSError:
+                    continue
+                # Per-file cap first, then the shared total budget.
+                truncated = len(content) > per_file
+                if truncated:
+                    content = content[:per_file]
+                if total_chars + len(content) > char_cap:
+                    content = content[: max(0, char_cap - total_chars)]
+                    truncated = True
+                results.append(
+                    {
+                        "path": target,
+                        "depth": depth,
+                        "via": src,
+                        "content": content,
+                        "truncated": truncated,
+                    }
+                )
+                total_chars += len(content)
+                next_level.append(target)
+                if len(results) >= file_cap or total_chars >= char_cap:
+                    return results
+        current = next_level
+        if not current:
+            break
+    return results
 
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -368,9 +636,18 @@ def _tokenize(text: str) -> list[str]:
 
 
 def retrieve_rules(query: str, docs: list[str], k: int = 5) -> list[dict[str, Any]]:
-    """BM25 (``rank_bm25``) over heading-based chunks of the rule docs.
+    """BM25 (``rank_bm25``) over heading-based chunks of the rule docs, diversified by doc.
 
-    Returns up to ``k`` items ``{doc, heading, text, score}`` ranked by relevance.
+    Returns up to ``k`` items ``{doc, heading, text, score}``. Selection is in two passes
+    so no single verbose doc can monopolise the results and crowd the spec / checklist out
+    of a review:
+
+    1. **Coverage** — each rule doc that has a positive-scoring chunk contributes its best
+       chunk (docs ordered by that best score), so every relevant rule doc is represented.
+    2. **Fill** — any remaining slots are taken by global BM25 rank.
+
+    The final list is sorted by score (desc). For a single doc this is identical to a plain
+    top-k ranking.
     """
     if k <= 0 or not docs:
         return []
@@ -390,15 +667,40 @@ def retrieve_rules(query: str, docs: list[str], k: int = 5) -> list[dict[str, An
     bm25 = BM25Okapi(corpus)
     scores = bm25.get_scores(_tokenize(query))
 
-    ranked = sorted(zip(scores, chunks), key=lambda pair: pair[0], reverse=True)
-    results: list[dict[str, Any]] = []
-    for score, chunk in ranked[:k]:
-        results.append(
-            {
-                "doc": chunk["doc"],
-                "heading": chunk["heading"],
-                "text": chunk["text"],
-                "score": float(score),
-            }
-        )
-    return results
+    # Stable global ranking (best score first; ties keep corpus order).
+    ranked = sorted(enumerate(scores), key=lambda pair: (-pair[1], pair[0]))
+
+    selected: list[int] = []
+    chosen: set[int] = set()
+
+    # Pass 1 — coverage: the best positive-scoring chunk of each doc, docs by best score.
+    best_per_doc: dict[str, tuple[int, float]] = {}
+    for idx, score in ranked:
+        if score <= 0:
+            continue
+        doc = chunks[idx]["doc"]
+        if doc not in best_per_doc:
+            best_per_doc[doc] = (idx, float(score))
+    for idx, _score in sorted(best_per_doc.values(), key=lambda pair: -pair[1])[:k]:
+        if idx not in chosen:
+            chosen.add(idx)
+            selected.append(idx)
+
+    # Pass 2 — fill the remaining slots by global rank.
+    for idx, _score in ranked:
+        if len(selected) >= k:
+            break
+        if idx not in chosen:
+            chosen.add(idx)
+            selected.append(idx)
+
+    selected.sort(key=lambda idx: (-float(scores[idx]), idx))
+    return [
+        {
+            "doc": chunks[idx]["doc"],
+            "heading": chunks[idx]["heading"],
+            "text": chunks[idx]["text"],
+            "score": float(scores[idx]),
+        }
+        for idx in selected[:k]
+    ]
