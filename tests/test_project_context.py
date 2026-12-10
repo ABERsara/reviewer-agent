@@ -290,15 +290,18 @@ def test_format_context_used_lists_docs_and_code():
         {"doc": "/r/CHECKLIST.md", "heading": "Backend", "text": "...", "score": 2.0},
     ]
     related = [{"path": "/r/app/schemas/forum.py", "depth": 1, "via": "x", "content": ""}]
-    section = nodes._format_context_used(rules, related)
+    section = nodes._format_context_used(rules, related, lang="en")
     assert section.startswith("## Project context used")
     assert "SPEC.md › 4.2 Filtering" in section
     assert "CHECKLIST.md › Backend" in section
     assert "forum.py (depth 1)" in section
+    # Default language is Hebrew: the trailer header is localized.
+    he = nodes._format_context_used(rules, related)
+    assert he.startswith("## הקשר שנקרא")
 
 
 def test_format_context_used_handles_empty():
-    section = nodes._format_context_used([], [])
+    section = nodes._format_context_used([], [], lang="en")
     assert "none found" in section
     assert "none." in section
 

@@ -24,14 +24,19 @@ from agent import nodes
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
+# A new-format (house standard) Hebrew report body, as the real draft node now produces.
 _REPORT_MD = (
-    "## Summary\nShort summary.\n\n"
-    "## Verdict (Ready for PR / Needs changes)\nNeeds changes\n\n"
-    "## Findings\n- severity: medium, file.py:12, off-by-one error, matters because..., "
-    "term: off-by-one, direction: adjust the divisor\n\n"
-    "## Project rules check\nNo rule docs found.\n\n"
-    "## Tests & lint\nlint: 1 warning; tests: skipped\n\n"
-    "## Terms to learn\n- off-by-one error\n"
+    "### דוח סקירת קוד\n\n"
+    "**משימה:** סיכום\n**כותבת:** מפתחת\n**קובץ:** good.py\n\n"
+    "## כיסוי דרישות\n[מולא] סיכום מספרים זוגיים\n\n"
+    "## בעיות מפרט\nאין\n\n"
+    "## ממצאי סקירת קוד\nלא נמצאו ממצאים\n\n"
+    "## שינויים מחוץ לסקופ\nאין\n\n"
+    "## בטיחות מיזוג\nלא רלוונטי (סקירת קובץ, לא PR).\n\n"
+    "## שאלות פתוחות והכרעות\nאין שאלות פתוחות בטיקט/PR\n\n"
+    "## נקודות למידה\n- טיפול בחריגות.\n\n"
+    "## לפני שאת פותחת PR\n- להריץ את הטסטים.\n\n"
+    "## הערכה כוללת\n[מוכן למיזוג]\n"
 )
 
 
@@ -60,7 +65,7 @@ class _FakeReviewerChat(GenericFakeChatModel):
             content = json.dumps({"intent": intent, "reason": "classified for test"})
         elif "rubric" in system:
             content = json.dumps({"score": self.score, "feedback": "add more detail"})
-        elif "## Verdict" in system:
+        elif "house standard" in system:
             content = _REPORT_MD
         else:  # task_fit analysis
             content = f"Analysis of the task: {human[:40]}"
@@ -127,7 +132,7 @@ def test_in_scope_good_file_reaches_report_and_saves(monkeypatch, tmp_path):
     result, interrupts = _drive(graph, _message(FIXTURES / "good.py", "sum even numbers"), cfg)
 
     assert result.get("in_scope") is True
-    assert "## Verdict" in result.get("report", "")
+    assert "[מוכן למיזוג]" in result.get("report", "")
     assert result.get("score") == pytest.approx(4.5)
     # Two HITL gates on the happy path: run approval, then save approval.
     assert len(interrupts) == 2
@@ -135,7 +140,7 @@ def test_in_scope_good_file_reaches_report_and_saves(monkeypatch, tmp_path):
     assert interrupts[1]["action"] == "save_report"
     # The report file was actually written and a confirmation message added.
     saved = list((tmp_path / "reports").glob("good-*.md"))
-    assert saved and saved[0].read_text(encoding="utf-8").startswith("## Summary")
+    assert saved and saved[0].read_text(encoding="utf-8").startswith('<div dir="rtl">')
     assert any("Report saved to" in str(m.content) for m in result["messages"])
 
 
@@ -208,7 +213,7 @@ def test_exec_declined_skips_code_exec(monkeypatch, tmp_path):
 
     assert result.get("exec_approved") is False
     assert "exec_results" not in result  # code_exec was skipped
-    assert "## Verdict" in result.get("report", "")
+    assert "## הערכה כוללת" in result.get("report", "")
 
 
 def test_intake_rejects_non_python_file(monkeypatch, tmp_path):

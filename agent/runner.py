@@ -13,14 +13,13 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from agent import config
+from agent import config, report_format
 from agent.errors import ConfigError, LLMError, ReviewerError
 from agent.state import ReviewResult
 
 # ── Local constants (config.py is frozen for this phase) ───────────────
 # ⚠️ DISCREPANCY: these are runner-local because config.py must not be edited
 # in phase 2c. If reused elsewhere they should move to config.py.
-_VERDICT_HEADING = re.compile(r"^#{1,6}\s*verdict\b", re.IGNORECASE)
 _PROVIDER_STATUS = re.compile(r"\b(401|402|429)\b")
 # Shown to intake (phase 2b) as the canonical message body; see _build_input().
 _NO_TASK_PLACEHOLDER = "(no specific task was provided)"
@@ -30,11 +29,13 @@ def run_review(
     path: str,
     task: str,
     model: str | None = None,
+    lang: str = "he",
     auto_approve: bool = False,
     on_event: Callable[[str, Any], None] | None = None,
 ) -> ReviewResult:
     """Run a full review of ``path`` for ``task`` and return a ``ReviewResult``.
 
+    ``lang`` picks the report language ("he" default, "en"); the CLI chrome stays English.
     ``auto_approve`` answers every HITL interrupt with "yes" (evals only).
     ``on_event(kind, payload)`` receives streaming events: ``("node", name)`` on
     every node update and ``("hitl", payload)`` on each interrupt — the latter's
@@ -45,6 +46,7 @@ def run_review(
         "configurable": {
             "thread_id": uuid.uuid4().hex,
             "model": model or config.DEFAULT_MODEL,
+            "lang": report_format.normalize_lang(lang),
         }
     }
 
@@ -212,16 +214,9 @@ def _coerce_score(value: Any) -> float | None:
 
 
 def _parse_verdict(report: str) -> str:
-    """Extract the verdict: the first non-empty line under the ``## Verdict`` heading."""
-    lines = report.splitlines()
-    for i, line in enumerate(lines):
-        if _VERDICT_HEADING.match(line.strip()):
-            for nxt in lines[i + 1 :]:
-                text = nxt.strip()
-                if text:
-                    return text.lstrip("*-# ").strip()
-            return ""
-    return ""
+    """Extract the report's verdict (shared parser handles both the standard tokens
+    and the legacy ``## Verdict`` heading)."""
+    return report_format.parse_verdict(report)
 
 
 def _refusal_text(final: dict[str, Any]) -> str:
