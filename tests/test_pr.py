@@ -270,6 +270,18 @@ def test_header_block_uses_gh_facts_for_author_and_pr_line():
     assert "Jira ABD-107" in header  # requirements source names the fetched ticket
 
 
+def test_header_block_task_is_first_line_only_not_whole_pr_body():
+    from agent import requirements
+
+    # The resolved task is the gh PR title + body; the body has its own markdown headings.
+    task = "fix(schemas): remove by_alias\n\n## מה\nדברים\n\n## הערה\nעוד דברים"
+    reqs = requirements.Requirements()
+    header = pr._header_block("he", task, reqs, "ABD-107")
+    assert "**משימה:** fix(schemas): remove by_alias" in header
+    assert "## מה" not in header  # PR body headings must not leak into the header
+    assert "## הערה" not in header
+
+
 def test_header_block_author_falls_back_to_not_specified():
     from agent import requirements
 

@@ -566,12 +566,19 @@ def _header_block(lang: str, task: str, reqs: requirements.Requirements, branch:
     else:
         pr_line = branch
     lines = [
-        f"{t['label_task']} {task}",
+        f"{t['label_task']} {_one_line(task)}",
         f"{t['label_author']} {author}",
         f"{t['label_pr']} {pr_line}",
         f"{t['label_req_source']} {_requirements_source(lang, reqs)}",
     ]
     return "  \n".join(lines)  # two trailing spaces = markdown hard line break
+
+
+def _one_line(text: str, limit: int = 160) -> str:
+    """First non-empty line of ``text``, trimmed — the task body (with its own markdown
+    headings) belongs in the requirements block for the model, never in the header label."""
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), text.strip())
+    return first if len(first) <= limit else first[: limit - 1] + "…"
 
 
 def _requirements_source(lang: str, reqs: requirements.Requirements) -> str:
