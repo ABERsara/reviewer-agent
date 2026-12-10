@@ -22,6 +22,7 @@ from dotenv import load_dotenv
 
 from agent import config, prompts
 from agent.errors import InputError, ReviewerError
+from agent.pr import run_pr_review
 from agent.runner import run_review, run_scope_check
 
 BANNER = (
@@ -38,6 +39,8 @@ INPUT_ENDED_MSG = "[INFO] Input ended — exiting."
 HELP_TEXT = """Available commands:
   review <path> [--task "<text>" | --task-file <path>] [--model <id>]
                                      Full review of a Python file/folder
+  pr [--base <ref>] [--task "<text>" | --task-file <path>] [--model <id>] [--yes]
+                                     Review the current branch's changes vs its base
   help | ?                           This help
   models                             The configured models (default / paid / judge)
   summary [path]                     Export a session summary (to a file if a path is given)
@@ -46,16 +49,25 @@ HELP_TEXT = """Available commands:
 Examples:
   review C:\\code\\app.py --task "check the validation is correct"
   review ./src --task-file task.txt --model openai/gpt-4o-mini
+  pr                                 (run from inside a git repo) review your branch
+  pr --base develop --yes            review vs develop, skip the approval prompts
   Free text (e.g. just a path) is treated as a review request; an out-of-scope request is refused.
+
+For juniors: cd into your repo and run one command — `reviewer pr` — to get a review
+of exactly what your branch changes, before you open the pull request.
 
 Note: MCP is not used in this version."""
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entry point for ``python -m agent.cli`` and for the packaged exe."""
-    # The UI is Hebrew; force UTF-8 on the console streams so a cp1252 Windows
-    # console (the default, especially when piped or inside the packaged exe) does
-    # not crash on non-ASCII output or misread a non-ASCII path on stdin.
+    """Entry point for ``python -m agent.cli`` and for the packaged exe.
+
+    With no arguments it starts the interactive REPL. ``reviewer pr [...]`` runs a
+    one-shot PR review of the current directory's branch and exits.
+    """
+    # Force UTF-8 on the console streams so a cp1252 Windows console (the default,
+    # especially when piped or inside the packaged exe) does not crash on non-ASCII
+    # output or misread a non-ASCII path (e.g. a Hebrew task) on stdin.
     for _stream in (sys.stdin, sys.stdout, sys.stderr):
         try:
             _stream.reconfigure(encoding="utf-8", errors="replace")
@@ -69,6 +81,11 @@ def main(argv: list[str] | None = None) -> int:
     # regardless of the current working directory. sys.frozen is set only in the exe.
     if getattr(sys, "frozen", False):
         load_dotenv(Path(sys.executable).with_name(".env"))
+
+    # One-shot subcommand: `reviewer pr [...]` reviews the current branch and exits.
+    if argv and argv[0].lower() == "pr":
+        return _pr_oneshot(" ".join(argv[1:]), debug)
+
     print(BANNER)
     if not os.environ.get("OPENROUTER_API_KEY"):
         print(MISSING_KEY_MSG)
@@ -105,6 +122,8 @@ def _dispatch(line: str, session: list[dict[str, Any]], debug: bool) -> bool:
         _run_summary(rest.strip() or None, session)
     elif command == "review":
         _run_review_command(rest, session, debug)
+    elif command == "pr":
+        _run_pr_command(rest, debug)
     else:
         # Free text is treated as a review request (scope gate refuses off-topic).
         _run_review_command(line, session, debug, free_text=True)
@@ -248,6 +267,101 @@ def _unquote(token: str) -> str:
     if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
         return token[1:-1]
     return token
+
+
+# ── pr command ────────────────────────────────────────────────────────────
+
+
+def _pr_oneshot(rest: str, debug: bool) -> int:
+    """Run `reviewer pr` once (from the exe/CLI args) and exit, instead of the REPL."""
+    if not os.environ.get("OPENROUTER_API_KEY"):
+        print(MISSING_KEY_MSG)
+        return 1
+    try:
+        _run_pr_command(rest, debug)
+    except EOFError:
+        print("\n" + INPUT_ENDED_MSG)
+        return 1
+    return 0
+
+
+def _run_pr_command(rest: str, debug: bool) -> None:
+    """Parse arguments, review the current branch's diff, and print the result."""
+    try:
+        opts = parse_pr_args(rest)
+        result = run_pr_review(
+            os.getcwd(),
+            task=opts["task"],
+            task_file=opts["task_file"],
+            model=opts["model"],
+            base=opts["base"],
+            auto_approve=opts["yes"],
+            on_event=make_on_event(),
+            ask_task=None if opts["yes"] else input,
+        )
+    except EOFError:
+        raise  # stdin ended during a prompt — handled by the caller/REPL loop
+    except ReviewerError as exc:
+        print(format_error(exc))
+        if debug:
+            traceback.print_exc()
+        return
+    except Exception as exc:  # noqa: BLE001 - the REPL must survive any single failure
+        print(format_error(exc))
+        if debug:
+            traceback.print_exc()
+        return
+    _render_pr_result(result)
+
+
+def parse_pr_args(rest: str) -> dict[str, Any]:
+    """Parse ``[--base ref] [--task .. | --task-file ..] [--model ..] [--yes]``."""
+    tokens = [_unquote(tok) for tok in shlex.split(rest, posix=False)]
+    opts: dict[str, Any] = {
+        "base": None,
+        "task": None,
+        "task_file": None,
+        "model": None,
+        "yes": False,
+    }
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token in ("--base", "--task", "--task-file", "--model"):
+            value = _flag_value(tokens, i, token)
+            key = {
+                "--base": "base",
+                "--task": "task",
+                "--task-file": "task_file",
+                "--model": "model",
+            }[token]
+            opts[key] = value
+            i += 2
+        elif token in ("--yes", "-y"):
+            opts["yes"] = True
+            i += 1
+        elif token == "--debug":
+            i += 1
+        else:
+            i += 1  # ignore stray tokens (pr takes no positional path)
+    return opts
+
+
+def _render_pr_result(result: Any) -> None:
+    """Print the PR header, the report (or the 'nothing to review' message), and costs."""
+    print(f"\n[PR] branch: {result.branch}  base: {result.base}")
+    if result.message:
+        print(result.message)
+        return
+    print(f"[PR] changed files reviewed: {len(result.changed_files)}")
+    if result.report:
+        print(result.report)
+    if result.verdict:
+        print(f"\nVerdict: {result.verdict}")
+    if result.saved_path:
+        print(f"Report saved to: {result.saved_path}")
+    if result.usage:
+        print(render_cost_table(result.usage))
 
 
 # ── streaming / HITL callback ────────────────────────────────────────────

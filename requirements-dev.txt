@@ -2,4 +2,4 @@
 -r requirements.txt
 pytest==9.2.0
 ruff==0.17.6
-pyinstaller==6.22.3  # builds the one-file agent.exe (phase 4 packaging)
+pyinstaller==6.22.3  # builds the one-file reviewer.exe (phase 4 packaging)

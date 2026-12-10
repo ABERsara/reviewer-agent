@@ -1,7 +1,7 @@
 """Manual test matrix — drives the CLI (and the exe) as subprocesses and records results.
 
 Part A of the submission-day checks. For each row it runs ``python -m agent.cli`` (or
-``dist/agent.exe``) with stdin fed in (Y/N for the HITL prompts), captures the full output
+``dist/reviewer.exe``) with stdin fed in (Y/N for the HITL prompts), captures the full output
 to ``logs/manual-tests/NN-<name>.txt``, detects the report file each review produced, and
 decides PASS/FAIL. Finally it writes ``logs/manual-tests/SUMMARY.md``.
 
@@ -27,7 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO.parent / "manual-tests"
 OUT = REPO / "logs" / "manual-tests"
 REPORTS = REPO / "reports"
-EXE = REPO / "dist" / "agent.exe"
+EXE = REPO / "dist" / "reviewer.exe"
 PY = sys.executable
 
 # Load the repo .env so this script (not just the CLI subprocesses) can see
@@ -373,7 +373,7 @@ def run_matrix() -> list[Row]:
     if EXE.exists():
         with tempfile.TemporaryDirectory() as tmp:
             tmpd = Path(tmp)
-            shutil.copy2(EXE, tmpd / "agent.exe")  # NOTE: no .env copied here
+            shutil.copy2(EXE, tmpd / "reviewer.exe")  # NOTE: no .env copied here
             env = base_env(with_key=False)
             cmd = review_cmd(HELPERS / "good.py", "verify")
             r = Row(
@@ -383,7 +383,7 @@ def run_matrix() -> list[Row]:
                 "clear missing-key error; REPL does not crash",
             )
             out, rc, to = run_cli(
-                [cmd, "exit"], cwd=tmpd, env=env, use_exe=True, exe_path=tmpd / "agent.exe"
+                [cmd, "exit"], cwd=tmpd, env=env, use_exe=True, exe_path=tmpd / "reviewer.exe"
             )
             made = new_reports(set(), tmpd / "reports")
             ok = ("OPENROUTER_API_KEY" in out) and not made and rc == 0
@@ -394,7 +394,7 @@ def run_matrix() -> list[Row]:
             r.status = "PASS" if ok and not to else "FAIL"
     else:
         r = Row("15", "missing-key", "(skipped)", "missing-key error", "exe not built", "SKIP")
-        out, rc, to = "dist/agent.exe not found — build it first", 0, False
+        out, rc, to = "dist/reviewer.exe not found — build it first", 0, False
     record(r, out, rc, to)
 
     # 16 — summary export
@@ -424,17 +424,17 @@ def run_matrix() -> list[Row]:
     out = langsmith_check(r)
     record(r, out, 0, False)
 
-    # 18 — agent.exe from a temp dir with a copied .env (re-run test 03 via the exe)
+    # 18 — reviewer.exe from a temp dir with a copied .env (re-run test 03 via the exe)
     if EXE.exists():
         with tempfile.TemporaryDirectory() as tmp:
             tmpd = Path(tmp)
-            shutil.copy2(EXE, tmpd / "agent.exe")
+            shutil.copy2(EXE, tmpd / "reviewer.exe")
             shutil.copy2(REPO / ".env", tmpd / ".env")
             cmd = review_cmd(HELPERS / "buggy.py", "check the average function for bugs")
             r = Row("18", "exe-clean-folder", cmd, "exe runs standalone; report saved next to it")
             # Run the COPIED exe so it loads the .env next to it (frozen apps read their own dir).
             out, rc, to = run_cli(
-                [cmd, "y", "y", "exit"], cwd=tmpd, use_exe=True, exe_path=tmpd / "agent.exe"
+                [cmd, "y", "y", "exit"], cwd=tmpd, use_exe=True, exe_path=tmpd / "reviewer.exe"
             )
             nr = new_reports(set(), tmpd / "reports")
             r.report = ", ".join(nr)
@@ -447,10 +447,10 @@ def run_matrix() -> list[Row]:
             "exe-clean-folder",
             "(skipped)",
             "exe standalone",
-            "dist/agent.exe not found",
+            "dist/reviewer.exe not found",
             "SKIP",
         )
-        out, rc, to = "dist/agent.exe not found — build it first", 0, False
+        out, rc, to = "dist/reviewer.exe not found — build it first", 0, False
     record(r, out, rc, to)
 
     return rows

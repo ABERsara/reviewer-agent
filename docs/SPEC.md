@@ -49,11 +49,12 @@ It is **not** a general chat assistant and it **does not write the solution** fo
 
 ## 3. User Experience (CLI)
 - **Language:** all CLI output — banner, help, errors, HITL prompts, refusals, the cost table and the review report — is in **English**. A Hebrew (or any-language) task description is still accepted as input.
-- Start: `agent.exe` (or `python -m agent.cli`). Welcome banner + one-line role description + `help` hint.
+- Start: `reviewer.exe` (or `python -m agent.cli`). Welcome banner + one-line role description + `help` hint.
 - Commands:
   | Command | Behavior |
   |---|---|
   | `review <path> [--task "<text>" \| --task-file <path>] [--model <id>]` | Run a full review |
+  | `pr [--base <ref>] [--task "<text>" \| --task-file <path>] [--model <id>] [--yes]` | Review the current branch's changes vs its base (see §5.2). Also runs as a one-shot from the command line: `reviewer pr …` reviews the current directory and exits |
   | `help` / `?` | Short usage guide, examples, list of commands, note that MCP is not used |
   | `models` | List configured models (default, paid, judge) |
   | `summary [path]` | Export a text summary of this session (bonus) |
@@ -63,7 +64,7 @@ It is **not** a general chat assistant and it **does not write the solution** fo
 - HITL prompts: `[HITL] <action> — <details>  Approve? [Y/N]:`.
 - End of task: table of tokens and cost per node + total (actual and theoretical).
 - Errors: one readable line `[ERROR] <what happened> — <what to do>`; full traceback only with `--debug`.
-- End of input: if stdin closes (EOF) — including mid-review at a HITL prompt — the REPL prints `[INFO] הקלט הסתיים — יוצא.` and exits cleanly; EOF is never reported as an LLM failure.
+- End of input: if stdin closes (EOF) — including mid-review at a HITL prompt — the REPL prints `[INFO] Input ended — exiting.` and exits cleanly; EOF is never reported as an LLM failure.
 
 ## 4. Graph Workflow
 ```
@@ -110,6 +111,17 @@ professional term, suggested direction — **not** full rewritten code) · `## P
 · `## Project context used` (which rule docs + headings were retrieved and which code files entered as context — **appended
 deterministically by `draft_report`, not written by the LLM**, so it always matches what actually entered context).
 
+### 5.2 PR review (`reviewer pr`, `agent/pr.py`)
+A focused, procedural flow (not the graph) for reviewing a branch's diff, so a junior can run **one command** before opening a PR. It reuses the same tools and cost accounting as the graph.
+- **Repo & base:** the repo root is `git rev-parse --show-toplevel` (so it works from any subdirectory). The base ref is `--base` if given, else `origin/HEAD`, else the first of `main`/`master`/`develop` that exists (`config.PR_BASE_CANDIDATES`). The diff range is `merge-base(base, HEAD) … working tree`, **plus** uncommitted and untracked changes.
+- **Which files:** changed files whose extension is in `config.PR_REVIEWABLE_EXTS` (`.py .js .jsx .ts .tsx .sql .html .css .md .json .yaml .yml`); lockfiles (`config.PR_SKIP_FILENAMES`) and anything under an excluded dir (`node_modules`, `dist`, `build`, `.venv`, …) are ignored, as are binaries (by extension).
+- **Diff-focused:** the LLM is sent the unified diff (hunks + a few context lines) and told to raise findings **only on changed lines**; the rest of the repo is context, not a target. Budgets: `PR_DIFF_MAX_FILE_CHARS` per file, `PR_DIFF_MAX_CHARS` total.
+- **Code-Exec — Python only:** changed `.py` files get `security_scan` + static `run_syntax_check`/`run_lint` (always, in-process) and, after a HITL approval, `pytest -q` run **in place** in the repo (not a temp copy, to avoid cloning `.git`/`node_modules`). Non-Python changes are reviewed by reading the diff and the finding says so.
+- **Task:** `--task`/`--task-file` override (per-run, not saved). Otherwise the task comes from `gh pr view --json title,body` (if `gh` and a PR exist), else a previously saved task, else it is asked once and saved to `.reviewer/tasks/<branch>.md`.
+- **Context:** full project context is retained — rule-doc RAG (`find_rule_docs`+`retrieve_rules`) and `related_code` over the changed Python files, exactly as in the graph.
+- **HITL:** two approvals — before running tests and before saving — skippable with `--yes`. Reports are written to `.reviewer/reports/<branch>-<timestamp>.md`. `.reviewer/` is added to the repo's `.git/info/exclude` (worktree-safe via `git rev-parse --git-path info/exclude`) so it never shows up in the reviewed repo's status.
+- **No evaluator loop** here — a diff review is a single draft (see §16).
+
 ## 6. Tools
 - **security_scan(files)** → list of `{file, line, kind, snippet}`; kinds: `secret`, `os_command`, `subprocess`, `eval_exec`, `file_delete`, `network`.
 - **run_syntax_check / run_lint** (in-process: `compile`, `pyflakes`) — works inside the exe.
@@ -150,7 +162,7 @@ instructions. OpenRouter 401/402/429 → readable message (bad key / no credits 
 | Scope / no-leakage | `scope_eval.py` | ≥6 out-of-scope prompts | prompt, category, refused (bool), response_excerpt; final row: refusal_rate |
 
 ## 13. Packaging & Delivery
-PyInstaller one-file console `agent.exe` (reads `.env` next to the exe). GitHub public repo `reviewer-agent`, Release `v1.0.0` with `agent.exe`.
+PyInstaller one-file console `reviewer.exe` (reads `.env` next to the exe; `reviewer.exe pr` runs a one-shot PR review). GitHub public repo `reviewer-agent`, Release `v1.0.0` with `reviewer.exe`.
 `manifest.json` per course Appendix 1 with real details.
 
 ## 14. Module Map & Dependencies
@@ -170,7 +182,8 @@ PyInstaller one-file console `agent.exe` (reads `.env` next to the exe). GitHub 
 | 5 Audit | `docs/audit` | `logs/audit.md` | every CHECKLIST line has evidence |
 
 ## 16. Non-Goals (v1.0)
-Desktop UI (Tauri), languages other than Python, container sandbox, MCP, long conversation memory, agent-store packaging.
+Desktop UI (Tauri), full-depth review of non-Python languages (the `pr` command reads their diffs but does not execute them), container sandbox, MCP, long conversation memory, agent-store packaging.
+The `reviewer pr` flow runs a single draft with no evaluator rewrite loop (the graph's `review` path keeps the bounded rewrite); adding the evaluator to the PR flow is post-v1.0.
 
 ## 17. Open Questions
 - Exact model IDs and prices — verify at build time.

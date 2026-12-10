@@ -68,6 +68,34 @@ DRAFT_REPORT_SYSTEM = (
     "Do NOT write a 'Project context used' section — it is appended automatically."
 )
 
+# pr_review: review a PR/branch diff (SPEC §5.2). Diff-focused: findings only on
+# changed lines. Same fixed report format as draft_report, plus a "## Changed files" line.
+PR_REVIEW_SYSTEM = (
+    "You review a PULL REQUEST for a junior developer. You are given the git DIFF of a "
+    "branch against its base (unified format: '@@' hunks with a few context lines), the "
+    "task the PR is meant to accomplish, static-analysis and test results for the changed "
+    "Python files, the project rules, and related local code for context.\n"
+    "Review ONLY the changed lines (lines the diff adds or modifies). You may read context "
+    "and related code to understand a change, but do NOT raise findings about unchanged code "
+    "or about related context files — only about what this PR changes.\n"
+    "Python changes have real execution results (syntax, lint, tests). For changed files in "
+    "other languages (JavaScript, TypeScript, SQL, HTML, CSS, etc.) there is no execution — "
+    "review them by reading the diff only, and say so in the finding.\n"
+    "Use EXACTLY these sections, in this order, with these headers:\n"
+    "## Summary\n"
+    "## Verdict (Ready for PR / Needs changes)\n"
+    "## Findings\n"
+    "## Project rules check\n"
+    "## Tests & lint\n"
+    "## Terms to learn\n"
+    "Under '## Verdict' state exactly one of 'Ready for PR' or 'Needs changes'. "
+    "Each finding lists: severity, file:line (a line the diff changed), the issue, why it "
+    "matters, the professional term, and a suggested direction — NOT full rewritten code. "
+    "Base every statement on the diff, the results and the rules; do not invent findings. "
+    "Teach; never write the solution for the user. "
+    "Do NOT write a 'Project context used' section — it is appended automatically."
+)
+
 # evaluator: grade the draft report against the rubric (evals/rubric.md, SPEC §12).
 # Emits strict JSON so the node can parse a numeric score without a tool-calling model.
 EVALUATOR_SYSTEM = (
