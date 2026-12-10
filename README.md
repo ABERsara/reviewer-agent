@@ -249,7 +249,15 @@ reviewer.exe pr            # one-shot: review this repo's branch and exit
 Build a one-file console executable (output in `dist/reviewer.exe`):
 
 ```bash
-pyinstaller --onefile --console --name reviewer --paths . --clean --noconfirm scripts/agent_entry.py
+pyinstaller --noconfirm --clean reviewer.spec
+# or: pyinstaller --onefile --console --name reviewer --paths . --clean --noconfirm scripts/agent_entry.py
+```
+
+After a rebuild, refresh the exe's own env file so it matches your keys (the exe reads a
+`.env` **next to itself**, not the repo's):
+
+```bash
+cp .env dist/.env     # Windows: copy .env dist\.env
 ```
 
 Then run it from any folder with a `.env` **next to the exe**:
@@ -257,7 +265,7 @@ Then run it from any folder with a `.env` **next to the exe**:
 ```text
 dist\
   reviewer.exe
-  .env          ← OPENROUTER_API_KEY=...
+  .env          ← OPENROUTER_API_KEY=... (plus optional JIRA_* for `pr`)
 ```
 
 ```bash

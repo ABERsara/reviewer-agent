@@ -71,3 +71,61 @@ def test_hebrew_prose_fixes_dash_outside_backticks_only():
     out = report_format.finalize_report(body, "he", "t")
     assert "טקסט: עם מקף" in out
     assert "`a - b`" in out  # inline-code span preserved
+
+
+def test_feminize_rewrites_masculine_imperatives_outside_code():
+    body = "### דוח סקירת קוד\nהרץ את הטסטים, ודא שאין שגיאות, ובדוק `run()`."
+    out = report_format.finalize_report(body, "he", "t")
+    assert "הריצי" in out and "ודאי" in out and "בדקי" in out
+    assert "הרץ " not in out and "ודא " not in out
+    assert "`run()`" in out  # inline code untouched
+
+
+def test_feminize_keeps_already_feminine_and_prefixed_forms():
+    # 'ודאי' is already feminine; a ו-prefixed masculine imperative is still fixed.
+    out = report_format.feminize("ודאי שהכול תקין והרץ שוב")
+    assert "ודאי" in out
+    assert "והריצי" in out  # ו + הרץ → ו + הריצי
+
+
+def test_masculine_imperatives_in_detects_and_passes_when_clean():
+    assert "הרץ" in report_format.masculine_imperatives_in("בבקשה הרץ את זה")
+    assert report_format.masculine_imperatives_in("הריצי את הטסטים ובדקי את הפלט") == []
+    # a finished feminized report has none left
+    out = report_format.finalize_report("### דוח סקירת קוד\nהרץ, ודא, בדוק.", "he", "t")
+    assert report_format.masculine_imperatives_in(out) == []
+
+
+def test_finalize_report_injects_header_below_opening():
+    pr_line = "**PR:** [#31](https://github.com/o/r/pull/31) — t → main"
+    header = f"**משימה:** x  \n**כותבת:** Sara  \n{pr_line}"
+    out = report_format.finalize_report(
+        "### דוח סקירת קוד\n\n## כיסוי דרישות\nאין", "he", "trailer", header=header
+    )
+    # Header sits right under the opening, and its em dash / PR link survive verbatim.
+    assert "**כותבת:** Sara" in out
+    assert "[#31](https://github.com/o/r/pull/31)" in out
+    assert "— t → main" in out
+    opening_at = out.index("### דוח סקירת קוד")
+    header_at = out.index("**משימה:** x")
+    section_at = out.index("## כיסוי דרישות")
+    assert opening_at < header_at < section_at
+
+
+def test_inject_header_drops_model_preamble_before_first_section():
+    # The model ignored "no header" and wrote its own **משימה:** line + invented sections.
+    body = (
+        "### דוח סקירת קוד\n\n"
+        "**משימה:** model wrote this\n\n"
+        "## מה\nסיכום שהמודל המציא\n\n"
+        "## כיסוי דרישות\n- דרישה [מולא]\n\n"
+        "## הערכה כוללת\n[מוכן למיזוג]"
+    )
+    header = "**משימה:** real task  \n**כותבת:** Sara"
+    out = report_format.finalize_report(body, "he", "trailer", header=header)
+    assert "**כותבת:** Sara" in out
+    assert "model wrote this" not in out  # stray header line dropped
+    assert "## מה" not in out and "המציא" not in out  # invented preamble dropped
+    assert "## כיסוי דרישות" in out  # standard skeleton kept
+    # header sits directly before the first standard section
+    assert out.index("**כותבת:** Sara") < out.index("## כיסוי דרישות")

@@ -26,6 +26,38 @@ _MD_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
 _BARE_URL = re.compile(r"(?<![\(\]])\bhttps?://[^\s)<>]+")
 _INLINE_CODE = re.compile(r"`[^`]*`")
 
+# Common masculine singular imperatives → feminine, for Hebrew reviews addressed to "the
+# writer" (she). Conservative, high-signal list only; ambiguous words that double as nouns
+# (e.g. "שנה" year, "שקול" weight, "שלב" stage) are deliberately left out.
+_FEM_IMPERATIVES: dict[str, str] = {
+    "הרץ": "הריצי",
+    "ודא": "ודאי",
+    "בדוק": "בדקי",
+    "הסר": "הסירי",
+    "הוסף": "הוסיפי",
+    "עטוף": "עטפי",
+    "כתוב": "כתבי",
+    "קרא": "קראי",
+    "השתמש": "השתמשי",
+    "הגדר": "הגדירי",
+    "שים": "שימי",
+    "ראה": "ראי",
+    "הפעל": "הפעילי",
+    "רשום": "רשמי",
+    "מחק": "מחקי",
+    "החלף": "החליפי",
+    "נסה": "נסי",
+    "בצע": "בצעי",
+    "העבר": "העבירי",
+    "פצל": "פצלי",
+    "הימנע": "הימנעי",
+    "פרק": "פרקי",
+    "שמור": "שמרי",
+    "קבע": "קבעי",
+}
+# Whole-word match with an optional ו/ש prefix, not inside a longer Hebrew word.
+_FEM_RE = re.compile(r"(?<![֐-׿])([וש]?)(" + "|".join(_FEM_IMPERATIVES) + r")(?![֐-׿])")
+
 
 def normalize_lang(lang: str | None) -> str:
     """Return a supported language code; anything unknown falls back to the default."""
@@ -33,12 +65,16 @@ def normalize_lang(lang: str | None) -> str:
     return value if value in prompts.REPORT_TOKENS else DEFAULT_LANG
 
 
-def finalize_report(body: str, lang: str, context_trailer: str) -> str:
+def finalize_report(body: str, lang: str, context_trailer: str, header: str | None = None) -> str:
     """Clean the LLM report body, append the context trailer, and wrap it for the language.
 
-    Steps: strip emoji, drop off-allowlist links, (Hebrew) fix em dash / ' - ' separators,
-    ensure the exact opening line, append the deterministic context trailer, and (Hebrew)
-    wrap the whole thing in ``<div dir="rtl"> … </div>`` for correct right-alignment on GitHub.
+    Steps: strip emoji, drop off-allowlist links, (Hebrew) fix em dash / ' - ' separators and
+    masculine imperatives, ensure the exact opening line, inject the deterministic ``header``
+    block (if given) right below the opening line, append the deterministic context trailer,
+    and (Hebrew) wrap the whole thing in ``<div dir="rtl"> … </div>`` for right-alignment.
+
+    ``header`` is inserted AFTER the prose fixes so its gh-derived content (PR title, the
+    ``[#n](url) — title → base`` line, author name) is kept verbatim and never mangled.
     """
     lang = normalize_lang(lang)
     t = prompts.tokens(lang)
@@ -46,11 +82,34 @@ def finalize_report(body: str, lang: str, context_trailer: str) -> str:
     text = _strip_disallowed_links(text)
     if lang == "he":
         text = _hebrew_prose_fixes(text)
+        text = feminize(text)
     text = _ensure_opening(text, str(t["opening"]))
+    if header:
+        first_section = str(t["sections"][0])  # type: ignore[index]
+        text = _inject_header(text, str(t["opening"]), header.strip(), first_section)
     full = f"{text}\n\n{context_trailer}".rstrip() + "\n"
     if lang == "he":
         return f'<div dir="rtl">\n\n{full}\n</div>\n'
     return full
+
+
+def _inject_header(text: str, opening: str, header: str, first_section: str) -> str:
+    """Plant the deterministic header between the opening line and the first standard section.
+
+    Anything the model wrote between them (a stray ``**משימה:**`` line, an invented preamble)
+    is dropped, so the skeleton always reads: opening → header → the fixed sections. If the
+    first standard section is absent, the header is simply placed right after the opening.
+    """
+    lines = text.splitlines()
+    op_idx = next((i for i, ln in enumerate(lines) if ln.strip() == opening), None)
+    sec_idx = next((i for i, ln in enumerate(lines) if ln.strip().startswith(first_section)), None)
+    if op_idx is not None and sec_idx is not None and sec_idx > op_idx:
+        rest = "\n".join(lines[sec_idx:])
+        return f"{opening}\n\n{header}\n\n{rest}".rstrip() + "\n"
+    if op_idx is not None:
+        rest = "\n".join(lines[op_idx + 1 :]).lstrip("\n")
+        return f"{opening}\n\n{header}\n\n{rest}".rstrip() + "\n"
+    return f"{opening}\n\n{header}\n\n{text}"
 
 
 def _strip_emoji(text: str) -> str:
@@ -93,6 +152,36 @@ def _dash_to_colon(segment: str) -> str:
     segment = segment.replace("—", ":").replace("–", ":")
     segment = re.sub(r" - (?=\S)", ": ", segment)
     return segment
+
+
+def feminize(text: str) -> str:
+    """Rewrite common masculine imperatives to feminine, outside inline-code spans.
+
+    The report addresses the writer (a woman), so a masculine imperative is an error. Only
+    whole-word matches (with an optional ``ו``/``ש`` prefix) are changed, and inline code is
+    left untouched, so identifiers and commands are never altered.
+    """
+    parts = _INLINE_CODE.split(text)
+    codes = _INLINE_CODE.findall(text)
+    fixed = [_FEM_RE.sub(lambda m: m.group(1) + _FEM_IMPERATIVES[m.group(2)], p) for p in parts]
+    out: list[str] = []
+    for i, segment in enumerate(fixed):
+        out.append(segment)
+        if i < len(codes):
+            out.append(codes[i])
+    return "".join(out)
+
+
+def masculine_imperatives_in(text: str) -> list[str]:
+    """Return the masculine imperatives still present as whole words (outside inline code).
+
+    Used by tests to guard that a finished Hebrew report addresses the writer in the feminine.
+    """
+    parts = _INLINE_CODE.split(text)  # ignore anything inside backticks
+    found: list[str] = []
+    for part in parts:
+        found.extend(m.group(2) for m in _FEM_RE.finditer(part))
+    return found
 
 
 def parse_verdict(report: str) -> str:
