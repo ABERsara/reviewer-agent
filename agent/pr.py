@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from agent import config, nodes, prompts, report_format, tools
+from agent import config, nodes, prompts, report_format, requirements, tools
 from agent.errors import InputError, ReviewerError
 from agent.llm import get_llm, record_call
 from agent.runner import _map_key_error, _map_provider_error
@@ -98,6 +98,10 @@ def run_pr_review(
         )
 
     resolved_task = _resolve_task(root, branch, task, task_file, ask_task)
+
+    _node(on_event, "requirements")
+    reqs = requirements.gather(root, branch, title_hint=resolved_task)
+
     py_abs = [c["abs"] for c in changed if c["ext"] == ".py" and os.path.isfile(c["abs"])]
 
     _node(on_event, "security_scan")
@@ -133,6 +137,7 @@ def run_pr_review(
         repo_map,
         diff_text,
         merge_safety,
+        reqs.as_prompt_block(),
         lang,
         model,
     )
@@ -443,6 +448,7 @@ def _draft(
     repo_map: list[str],
     diff_text: str,
     merge_safety: str,
+    requirements_block: str,
     lang: str,
     model: str | None,
 ) -> tuple[str, list[dict[str, Any]]]:
@@ -457,6 +463,9 @@ def _draft(
     human = (
         f"Task: {task}\n\n"
         f"Branch: {branch}\nBase: {base or '(uncommitted changes only)'}\n\n"
+        f"=== REQUIREMENTS SOURCES (extract acceptance criteria, out-of-scope items, edge "
+        f"cases, and the developer's open questions/decisions/follow-ups from here) ===\n"
+        f"{requirements_block}\n\n"
         f"Merge safety facts (render these verbatim in the merge-safety section):\n"
         f"{merge_safety}\n\n"
         f"Changed files:\n{files_listing}\n\n"
