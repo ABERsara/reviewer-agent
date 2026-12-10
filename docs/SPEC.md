@@ -105,11 +105,14 @@ both inputs to ``task_fit`` and ``draft_report``.
 | `approve_save` | HITL | `report` | `save_approved` | |
 | `save_report` | code | `report` | file `reports/<name>-<timestamp>.md` | |
 
-### 5.1 Report format
-`## Summary` · `## Verdict (Ready for PR / Needs changes)` · `## Findings` (each: severity, file:line, issue, why it matters,
-professional term, suggested direction — **not** full rewritten code) · `## Project rules check` · `## Tests & lint` · `## Terms to learn`
-· `## Project context used` (which rule docs + headings were retrieved and which code files entered as context — **appended
-deterministically by `draft_report`, not written by the LLM**, so it always matches what actually entered context).
+### 5.1 Report format (v1.1 — house review standard, `docs/REVIEW_STANDARD.md`)
+The report follows the fixed standard in `docs/REVIEW_STANDARD.md`. **Hebrew by default; `--lang en` renders the same report in English.** The CLI/terminal chrome stays English either way (only the *report body* is localized). The Hebrew body is wrapped in `<div dir="rtl"> … </div>`, opens with `### דוח סקירת קוד`, uses no em dash and no ` - ` separator in prose, keeps English technical terms as single backticked tokens, and puts every path on its own `file:` line.
+
+Fixed section order (each section always present, empty-state line when empty): header (task / writer / PR) · requirements coverage (one line per AC, labelled `[מולא]`/`[חלקי]`/`[חסר]`/`[לא רלוונטי]`) · spec issues · code-review findings (cards grouped blocking → important → minor) · out-of-scope changes · merge safety (conflict + CI from `gh pr checks` when available) · open questions & rulings · learning points (3–5, each with a link from the `agent/resources.py` allowlist) · before-you-open-a-PR checklist · overall assessment with the verdict line `[מוכן למיזוג]`/`[דרושים תיקונים]`/`[חסום]`.
+
+Each **finding card** is a bold `[severity | category]` line + bullets `מה קורה` / `למה זה בעיה` / `איך לתקן` + a `file:` line — never a full rewritten solution, never inside a ``` fence (which would break RTL). Severities `[חסימה]`/`[חשוב]`/`[שיפור]` with the calibration rule (anything that breaks for a real user is `[חסימה]`). The verdict is **anchored** (§8 of the standard): a ruling is stated only from a citable anchor, otherwise the report writes `לשאול את ראש הצוות`. Praise is optional, concrete, execution-only, and never softens the verdict. **Zero emoji.**
+
+Appended **after** the standard report, deterministically by the draft node (not written by the LLM, so it always matches what actually entered context): a short "project context used / הקשר שנקרא" trailer listing which rule-doc headings were retrieved and which code files entered as `related_code`.
 
 ### 5.2 PR review (`reviewer pr`, `agent/pr.py`)
 A focused, procedural flow (not the graph) for reviewing a branch's diff, so a junior can run **one command** before opening a PR. It reuses the same tools and cost accounting as the graph.
@@ -180,6 +183,16 @@ PyInstaller one-file console `reviewer.exe` (reads `.env` next to the exe; `revi
 | 3 Integration | `feat/integration` | merge, review of practicum-web | end-to-end report saved |
 | 4 Docs & release | `release/v1.0.0` | README, manifest, exe | exe runs from a clean folder |
 | 5 Audit | `docs/audit` | `logs/audit.md` | every CHECKLIST line has evidence |
+
+**v1.1 — report to the house review standard (`docs/REVIEW_STANDARD.md`).** Each phase is a branch + PR per CLAUDE.md; Release `v1.1.0` only on explicit approval.
+
+| Phase | Branch | Delivers | Done when |
+|---|---|---|---|
+| 1.1a Standard & spec | `docs/v1.1-review-standard` | `docs/REVIEW_STANDARD.md` (generalized), SPEC §5.1 + §15 | standard + spec describe the new report |
+| 1.1b Report format | `feat/v1.1-report` | §5.1 report (Hebrew default, `--lang he\|en`, RTL, fixed skeleton, finding cards, coverage labels, verdict line); `PR_REVIEW_SYSTEM` + post-processing (em-dash strip, link allowlist) | a `reviewer pr` run prints a skeleton-compliant Hebrew report |
+| 1.1c Requirements sources | `feat/v1.1-requirements` | PR body + optional issue-tracker (`.env` creds + ticket key in branch/title) + `--task`/saved; AC / out-of-scope / edge-case / open-question extraction | task is assembled from the available sources, tracker optional |
+| 1.1d Links, evaluator, exe-pytest | `feat/v1.1-quality` | `agent/resources.py` (curated links, all 200-checked); evaluator + `rubric.md` score skeleton + AC coverage + learning value; in-exe venv-pytest discovery | rubric scores the new axes; links validated |
+| 1.1e Samples & build | `chore/v1.1-samples` | sample runs on real PRs in `logs/v1.1-samples/`, rebuilt exe | sample reports match the expected conclusions |
 
 ## 16. Non-Goals (v1.0)
 Desktop UI (Tauri), full-depth review of non-Python languages (the `pr` command reads their diffs but does not execute them), container sandbox, MCP, long conversation memory, agent-store packaging.
