@@ -2,55 +2,61 @@
 
 ### דוח סקירת קוד
 
-**משימה:** feat(webhooks): handle customer.subscription.deleted event to deactivate recurring donation  
-**כותבת:** מפתחת זוטרה  
-**PR:** ABD-66-stripe-webhook  
+**משימה:** feat(webhooks): handle customer.subscription.deleted event to deactiv…  
+**כותבת:** Tehila-Ashkenazi  
+**PR:** [#21](https://github.com/ABERsara/Donations-Anu-Banayich/pull/21) — feat(webhooks): handle customer.subscription.deleted event to deactiv… → main  
+**מקור הדרישות:** Jira ABD-66, תיאור PR, הגדרת המשימה
 
 ## כיסוי דרישות
-הוספת `deactivate_recurring_donation` ל-`donation_service.py`: איתור `RecurringDonation` לפי `stripe_subscription_id`, עדכון `is_active = False`, בדפוס של `fail_donation`: [מולא]  
-הוספת `RecurringDonation` לייבוא הקיים ב-`donation_service.py`: [מולא]  
-הוספת סניף `elif` ב-`webhooks.py` לאירוע `customer.subscription.deleted`, קריאה ל-`deactivate_recurring_donation` עם טיפול 404 זהה לשני הסניפים הקיימים: [מולא]  
-אימות דרך `stripe trigger` ו-`stripe events resend` מול שורה אמיתית של `RecurringDonation`: אושר כי `is_active` עובר ל-`false` ב-Supabase: [מולא] (בהתאם לתיאור ה-PR)
+- ה-endpoint מאמת את חתימת Stripe לפני כל עיבוד: [מולא]
+- payment_intent.succeeded מעדכן donations.status ל-success: [מולא]
+- payment_intent.payment_failed מעדכן donations.status ל-failed: [מולא]
+- customer.subscription.deleted מעדכן recurring_donations.is_active ל-False: [מולא]
 
 ## בעיות מפרט
 אין
 
 ## ממצאי סקירת קוד
-
-[שיפור | חסימת לולאת אירועים ב-`async`]
-מה קורה: הפונקציה החדשה `deactivate_recurring_donation` מסומנת כ-`async` אך מבצעת פעולות חסימות מול מסד הנתונים (`db.query`, `db.commit`) ללא `await`.  
-למה זה בעיה: קריאה סינכרונית בתוך פונקציה אסינכרונית חוסמת את לולאת האירועים של FastAPI ועלולה לפגוע בזמן תגובה תחת עומס של בקשות מקבילות.  
-איך לתקן: הסירי את `async` מהגדרת הפונקציה אם אין בה פעולות awaiting, או עטפי את הפעולות מול ה-DB ב-`anyio.to_thread.run_sync` כדי למנוע חסימה של הלולאה.  
-file: `backend/app/services/donation_service.py:107`
+לא נמצאו ממצאים.
 
 ## שינויים מחוץ לסקופ
 אין
 
 ## בטיחות מיזוג
-קונפליקטים: אין נגד HEAD~2.  
-CI: ירוק: כל הבדיקות עברו.  
-מיזוג בטוח בהתאם לעובדות שסופקו.
+קונפליקטים: אין מול main.
+CI: ירוק: כל הבדיקות עברו.
+המיזוג בטוח לפי העובדות שסופקו.
 
 ## שאלות פתוחות והכרעות
-החלטה: השארת הפונקציה כ-`async` עקב הדפוס הקיים של `fail_donation` ב-`donation_service.py`.  
-שאלה פתוחה  לשאול את ראש הצוות: האם יש להוסיף בדיקת יחידה אוטומטית לאירוע `customer.subscription.deleted` בנוסף לבדיקה הידנית ב-Stripe?
+מהו "השינוי הקטנטן" שצוין בתגובת ה-PR שיש להשלים לפני המיזוג  לשאול את ראש הצוות: יש לפרט את השינוי הנדרש בתגובת ה-PR לפני המיזוג.
 
 ## נקודות למידה
-1. Webhook של Stripe צריך להחזיר `200 OK` גם כאשר המשאב לא נמצא, כדי למנוע ניסיונות משלוח חוזרים מ-Stripe; יש לרשום אזהרה בלבד ולהמשיך. דוגמה כללית: `except HTTPException as e: if e.status_code == 404: logger.warning("not found")`. https://docs.stripe.com/  
-2. ב-SQLAlchemy יש לשלוף שורה עם `.first()` ולבדוק `None` לפני מוטציה של שדות, כדי להימנע משגיאת אתרוביקט כשאין שורה מתאימה. דוגמה כללית: `row = db.query(Model).filter(Model.id == id).first(); if row is None: raise NotFound`. https://docs.sqlalchemy.org/en/20/orm/queryguide/select.html  
-3. פונקציה מסומנת `async` שמכילה קריאות סינכרוניות חוסמת את לולאת האירועים של FastAPI. דוגמה כללית: `async def handler(): time.sleep(1)` חוסמת; עדיף `await asyncio.sleep(1)` או הסרת `async`. https://fastapi.tiangolo.com/  
-4. פייתר מומלץ לסדר ייבואים במודול באופן אלפביתי ולשמור על עקביות עם קבצים קיימים בפרויקט. https://peps.python.org/pep-0008/
+עדכון רשומה לפי מזהה חיצוני וטיפול באי-הימצאות: כאשר מעדכנים רשומה לפי מזהה חיצוני (כגון `stripe_subscription_id`), יש קודם לאתר את השורה עם `.first()` ולהחזיר `HTTPException(status_code=404, ...)` אם לא נמצאה, במקום לאפשר שגיאת מאפיין על `None`.
+דוגמה כללית: `item = session.query(Model).filter(Model.external_id == external_id).first(); if item is None: raise HTTPException(status_code=404, detail="Not found")`.
+https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+
+קליטת חריגה מסוג מסוים והחלטה בהתאם לקוד המצב: ב-`except HTTPException as e:` יש לבדוק את `e.status_code` לפני שמחליטים אם לרשום אזהרה ולהמשיך או לשוב ולהעלות את החריגה עם `raise`; כך אירוע שנרשם כלא נמצא לא יגרום לניסיון מסירה חוזר של Stripe.
+דוגמה כללית: `except HTTPException as e: if e.status_code == 404: logger.warning("...") else: raise`.
+https://docs.python.org/3/tutorial/errors.html
+
+פונקציה `async` ללא `await`: פונקציה שהוגדרה כ-`async` אך אינה מכילה ביטוי `await` ורצה קריאות מסד סינכרוניות חוסמת את לולאת האירועים ופוגעת בביצועי בקשות אחרות; יש להסיר את `async` או להוסיף פעולת המתנה אמיתית.
+דוגמה כללית: `async def update(): session.commit()` (אין כאן `await`).
+https://docs.python.org/3/
+
+איפוטנטיות של Webhook: החזרת `{"received": True}` גם כאשר הרשומה לא נמצאה (לאחר רישום אזהרה) מונעת מ-Stripe לשלוח את האירוע שוב ושוב, מכיוון שהנקודה החזירה הצלחה HTTP.
+דוגמה כללית: נקודת סיום שמחזירה `200` גם כשמזהה האירוע אינו מוכר במערכת, לאחר רישום בלוג.
+https://docs.stripe.com/
 
 ## לפני שאת פותחת PR
-- הפעלי לינטר ובדיקת תחביר על הקבצים ששינית ווודאי שאין אזהרות חדשות.  
-- בדקי שהפונקציה החדשה לא חוסמת את לולאת האירועים (ראו הערה על `async` בממצאים).  
-- רשמי את תוצאות הבדיקה הידנית נגד Stripe בתיאור ה-PR או במעקב המשימות.  
-- ודאי שאין ייבואים לא בשימוש לאחר הוספת `RecurringDonation`.  
-- אם תוספי בדיקות אוטומטיות, הריצי אותן באופן מקומי לפני המיזוג.
+- ודאי ש-`STRIPE_WEBHOOK_SECRET` מוגדר במשתני הסביבה בסביבת הריצה לפני בדיקת הוובהק.
+- הוסיפי בדיקה אוטומטית (`pytest`) לאירוע `customer.subscription.deleted` כדי לאמת את ההיפוך של `is_active` ל-`False` ללא תלות בהפעלה ידנית של Stripe.
+- הריצי את הלינטר ובדיקות הסינטקס על שני הקבצים ששינית לפני המיזוג.
 
 ## הערכה כוללת
-נקודה טובה: מחרוזת המודול המעודכנת ב-`webhooks.py` מסירה את ה-TODO הישן ומתארת במדויק את שלושת האירועים המטופלים, כולל האירוע החדש לסיום מנוי.  
+תיאור ה-PR מלא ומדויק: הוא מתאר את הקיים כבר, את שלושת השינויים הנדרשים ואת אופן האימות מול Stripe, והוא עקבי עם הדיף.
+רצוי לציין לטובה את עדכון הדוקסטרינג ב-webhooks.py מתוך TODO לתיאור מדויק של שלושת סוגי האירועים.
 [מוכן למיזוג]
+
 
 ## הקשר שנקרא
 מסמכי כללים וכותרות שנשלפו (RAG):
