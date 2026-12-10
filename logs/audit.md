@@ -3,11 +3,14 @@
 תאריך: 2026-12-09 · ענף: `docs/audit` · מבצע: סוקר עצמאי (inspection + פקודות קריאה בלבד).
 לא בוצעו קריאות LLM חיות ולא הרצת CLI מול הרשת. ה-CSV תחת `evals/results/` נבדקו כראיות קיימות.
 
+**עדכון 2026-12-10 (אחרי Release v1.0.0):** שבע שורות שהיו חסומות עד ל-Release נפתחו ואומתו —
+ראו "## עדכון Release v1.0.0" בתחתית. הספירה למטה עודכנה בהתאם.
+
 ## סיכום מנהלים
 
-- **PASS: 29**
-- **FAIL: 1**
-- **N/A (חסום): 9**
+- **PASS: 36** (היה 29; נוספו 7 אחרי ה-Release: ריפו ציבורי, agent.exe ב-Release, download_url עובד, source zip, agent.exe עצמאי, קישור ריפו, קישור Release)
+- **FAIL: 0** (היה 1; שורה 36 — `download_url` — נפתרה)
+- **N/A (חסום): 3** (היה 9; נותרו: trace גרף מלא ב-LangSmith, ולידציית schema חיצוני, החלטת פרסום בחנות)
 - סה"כ שורות צ'קליסט: 39
 
 בדיקות אוטומטיות שהורצו בפועל (venv, Python 3.12):
@@ -207,3 +210,29 @@ Release לא פורסם.
 
 ### שורה 53 — האם לפרסם בחנות, והאם לציין שם — **N/A (חסום)**
 החלטת משתמשת/מייל הגשה.
+
+---
+
+## עדכון Release v1.0.0 (2026-12-10)
+
+ה-Release פורסם באישור המשתמשת. פקודות אימות שהורצו בפועל:
+- `gh repo view ABERsara/reviewer-agent --json visibility` → `{"isPrivate":false,"visibility":"PUBLIC"}`
+- `cp dist/reviewer.exe dist/agent.exe` + `sha256sum` → שני הקבצים זהים
+  (`7825bbecb91c99aca3db50a3f85c46d2b5e30f122d115a2c0f9a9ef7472abba4`)
+- `git archive --format=zip HEAD` → `reviewer-agent-v1.0.0-source.zip` (205,296 bytes)
+- `gh release create v1.0.0 --target main` עם שלושת האסטים → `exit 0`
+- `gh release view v1.0.0` → assets: `agent.exe`, `reviewer.exe`, `reviewer-agent-v1.0.0-source.zip`
+- `curl -I .../releases/download/v1.0.0/agent.exe` → **HTTP 200, 39,522,894 bytes**
+
+שורות שנפתרו (מ-FAIL/N/A ל-PASS):
+- **שורה 34 — ריפו GitHub ציבורי** → PASS (`visibility=PUBLIC`).
+- **שורה 33 — `agent.exe` עצמאי** → PASS (מפורסם ב-Release; בנוי+נבדק בתיקייה נקייה ב-phase-4).
+- **שורה 35 — `agent.exe` תחת Releases** → PASS (asset ב-v1.0.0).
+- **שורה 36 — `manifest.json` + `download_url` עובד** → PASS (download_url → agent.exe, אומת HTTP 200).
+- **שורה 47 — zip מ-`git archive` + `source_url`** → PASS (source zip ב-Release, `source_url` מצביע לריפו).
+- **שורות 51–52 — קישור ריפו + קישור Release** → PASS (קישורים חיים; שליחת המייל ע"י המשתמשת).
+
+נותרו **N/A (חסום)**:
+- **שורה 13** — trace של גרף מלא ב-LangSmith (דורש הרצה חיה + ממשק; מחוץ להיקף אימות עצמאי).
+- **שורה 46** — ולידציה מול `manifest.schema.json` (schema חיצוני בריפו SafeAI613, לא כאן).
+- **שורה 53** — פרסום בחנות וציון שם — החלטת משתמשת.
