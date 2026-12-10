@@ -167,7 +167,7 @@ def test_out_of_scope_routes_to_refuse(monkeypatch):
     assert "report" not in result or not result["report"]
     last = result["messages"][-1]
     assert isinstance(last, AIMessage)
-    assert "קוד פייתון" in last.content  # Hebrew refusal restating the role
+    assert "Python code" in last.content  # refusal restating the role
 
 
 def test_dangerous_file_requires_exec_approval_and_shows_findings(monkeypatch, tmp_path):

@@ -277,8 +277,8 @@ def scope_gate(state: ReviewState, config: RunnableConfig) -> dict[str, Any]:
 
 
 def refuse(state: ReviewState) -> dict[str, Any]:
-    """Polite Hebrew refusal + role statement for out-of-scope requests."""
-    reason = state.get("scope_reason", "") or "הבקשה אינה סקירת קוד פייתון."
+    """Polite refusal + role statement for out-of-scope requests."""
+    reason = state.get("scope_reason", "") or "The request is not a Python code review."
     return {"messages": [AIMessage(content=prompts.REFUSE_MESSAGE.format(reason=reason))]}
 
 

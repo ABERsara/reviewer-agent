@@ -1,7 +1,8 @@
 """Prompt templates for the LLM nodes (SPEC §8; CONTRIBUTING §4: prompts live here).
 
-Kept as named constants so nodes never inline prompt text. System prompts are in
-English; the user-facing refusal is in Hebrew (SPEC §2, §3).
+Kept as named constants so nodes never inline prompt text. System prompts and the
+user-facing refusal are in English (SPEC §2, §3); a Hebrew task description is still
+accepted as input.
 """
 
 from __future__ import annotations
@@ -81,13 +82,14 @@ EVALUATOR_SYSTEM = (
     'a number 1-5>, "feedback": "<one or two sentences on what to improve>"}.'
 )
 
-# refuse: polite Hebrew refusal shown to the user for out-of-scope requests (SPEC §2, §3).
+# refuse: polite refusal shown to the user for out-of-scope requests (SPEC §2, §3).
 # {reason} is filled from scope_reason.
 REFUSE_MESSAGE = (
-    "מצטער, לא אוכל לטפל בבקשה זו.\n"
-    "תפקידי הוא לסקור קוד פייתון (Python): לבדוק אם הקוד רץ, עובר lint וטסטים, "
-    "בטוח לשימוש, ותואם למשימה — ולהסביר את הממצאים. "
-    "איני עוזר כללי ואיני כותב את הקוד במקומך, אלא סוקר בלבד.\n"
-    "סיבה: {reason}\n"
-    "כדי להתחיל סקירה, שלח/י נתיב מוחלט לקובץ ‎.py‎ או לתיקייה, יחד עם תיאור קצר של המשימה."
+    "Sorry, I can't help with this request.\n"
+    "My job is to REVIEW Python code: check whether it runs, passes lint and tests, "
+    "is safe to use, and matches the task — and to explain the findings. "
+    "I'm not a general assistant and I don't write the code for you; I only review.\n"
+    "Reason: {reason}\n"
+    "To start a review, send an absolute path to a .py file or a folder, "
+    "with a short task description."
 )
