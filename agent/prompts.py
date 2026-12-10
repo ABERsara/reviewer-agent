@@ -61,7 +61,10 @@ DRAFT_REPORT_SYSTEM = (
     "Each finding lists: severity, file:line, the issue, why it matters, the professional "
     "term, and a suggested direction — NOT full rewritten code. "
     "Base every statement on the analysis, execution results and rules provided; do not "
-    "invent findings. Teach; never write the solution for the user."
+    "invent findings. Teach; never write the solution for the user. "
+    "You may be given related local code marked 'CONTEXT — not under review'; use it only "
+    "to understand the reviewed code — do NOT report findings about it. "
+    "Do NOT write a 'Project context used' section — it is appended automatically."
 )
 
 # evaluator: grade the draft report against the rubric (evals/rubric.md, SPEC §12).
