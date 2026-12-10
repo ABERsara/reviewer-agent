@@ -2,11 +2,11 @@
   "manifest_version": 1,
   "name": "reviewer-agent",
   "display_name": "Python Code Reviewer Agent",
-  "version": "1.0.0",
-  "description": "A CLI agent that reviews Python code: it runs a static security scan, syntax/lint/test execution (with human approval), checks the code against the task and the project's own rule docs (RAG), and returns a scored Markdown report with the professional terms a junior developer should learn. It reviews only — it never writes the solution for the user.",
+  "version": "1.1.0",
+  "description": "A CLI agent that reviews Python code and pull-request diffs: it runs a static security scan, syntax/lint/test execution (with human approval), gathers the requirements from the PR description, commits and an optional Jira ticket, checks the code against the task and the project's own rule docs (RAG), and returns a Hebrew Markdown review report to a fixed house standard — requirement coverage, finding cards, merge safety, and learning points with curated links. It reviews only — it never writes the solution for the user.",
   "creator_name": "Sara Aber",
   "contact": "sara.aber675@gmail.com",
-  "download_url": "https://github.com/ABERsara/reviewer-agent/releases/download/v1.0.0/agent.exe",
+  "download_url": "https://github.com/ABERsara/reviewer-agent/releases/download/v1.1.0/agent.exe",
   "source_url": "https://github.com/ABERsara/reviewer-agent",
   "license": "All rights reserved",
   "ui_language": "en",
@@ -33,7 +33,10 @@
       "OPENROUTER_API_KEY",
       "LANGSMITH_API_KEY",
       "LANGSMITH_TRACING",
-      "LANGSMITH_PROJECT"
+      "LANGSMITH_PROJECT",
+      "JIRA_BASE_URL",
+      "JIRA_EMAIL",
+      "JIRA_API_TOKEN"
     ]
   }
 }
