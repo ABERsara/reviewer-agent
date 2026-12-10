@@ -57,11 +57,12 @@ It is **not** a general chat assistant and it **does not write the solution** fo
   | `models` | List configured models (default, paid, judge) |
   | `summary [path]` | Export a text summary of this session (bonus) |
   | `exit` / `quit` | Leave |
-  | free text | Treated as a review request; out-of-scope text is refused by the scope gate |
+  | free text | If the first token is an existing path, treated as `review <path>`; otherwise routed to the scope gate — a review request with no `.py` file, or any out-of-scope text, is declined politely with the role explanation (it is **not** treated as a path, so no "path does not exist" error) |
 - Streaming: on entering each node print `[INFO] Entering Node: <node_name>...`.
 - HITL prompts: `[HITL] <action> — <details>  Approve? [Y/N]:`.
 - End of task: table of tokens and cost per node + total (actual and theoretical).
 - Errors: one readable line `[ERROR] <what happened> — <what to do>`; full traceback only with `--debug`.
+- End of input: if stdin closes (EOF) — including mid-review at a HITL prompt — the REPL prints `[INFO] הקלט הסתיים — יוצא.` and exits cleanly; EOF is never reported as an LLM failure.
 
 ## 4. Graph Workflow
 ```
