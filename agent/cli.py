@@ -19,9 +19,9 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-from agent import config
+from agent import config, prompts
 from agent.errors import InputError, ReviewerError
-from agent.runner import run_review
+from agent.runner import run_review, run_scope_check
 
 BANNER = (
     "Reviewer Agent — סוקר קוד Python (סקירה בלבד, לא כותב קוד במקומך).\n"
@@ -31,6 +31,8 @@ BANNER = (
 PROMPT = "reviewer> "
 
 MISSING_KEY_MSG = "[ERROR] חסר OPENROUTER_API_KEY — הוסיפי אותו ל-.env (ראי .env.example)."
+
+INPUT_ENDED_MSG = "[INFO] הקלט הסתיים — יוצא."
 
 HELP_TEXT = """פקודות זמינות:
   review <נתיב> [--task "תיאור" | --task-file <נתיב>] [--model <id>]
@@ -74,10 +76,15 @@ def main(argv: list[str] | None = None) -> int:
     while True:
         try:
             line = input(PROMPT)
-        except (EOFError, KeyboardInterrupt):
+            keep_going = _dispatch(line.strip(), session, debug)
+        except EOFError:
+            # stdin exhausted — at the prompt or mid-HITL. Exit cleanly (SPEC §10).
+            print("\n" + INPUT_ENDED_MSG)
+            break
+        except KeyboardInterrupt:
             print()
             break
-        if not _dispatch(line.strip(), session, debug):
+        if not keep_going:
             break
     return 0
 
@@ -120,13 +127,25 @@ def _run_review_command(
     debug: bool,
     free_text: bool = False,
 ) -> None:
-    """Parse arguments, run a review, and print the result — never crash the REPL."""
+    """Parse arguments, run a review, and print the result — never crash the REPL.
+
+    Free text that is not an existing path is NOT a review target: it is a general
+    request, so it goes through the scope gate and is refused politely (SPEC §3),
+    rather than being treated as a path (which produced a confusing "does not exist").
+    """
     try:
         if free_text:
-            path, task, model = rest.strip(), "", None
+            candidate = rest.strip().strip("\"'")
+            if not _is_existing_path(candidate):
+                _refuse_free_text(candidate, debug)
+                return
+            path, task, model = candidate, "", None
         else:
             path, task, model = parse_review_args(rest)
         result = run_review(path, task, model=model, on_event=make_on_event())
+    except EOFError:
+        # stdin ended while answering a HITL prompt — handled by the REPL loop, not here.
+        raise
     except ReviewerError as exc:
         print(format_error(exc))
         if debug:
@@ -139,6 +158,33 @@ def _run_review_command(
         return
     _render_result(result)
     session.append(_session_entry(path, result))
+
+
+def _is_existing_path(text: str) -> bool:
+    """True if ``text`` resolves to a file/folder that exists (so it can be reviewed)."""
+    if not text:
+        return False
+    try:
+        return os.path.exists(os.path.abspath(os.path.expanduser(text)))
+    except (OSError, ValueError):
+        return False
+
+
+def _refuse_free_text(text: str, debug: bool) -> None:
+    """Classify free-text input via the scope gate and print a polite refusal (SPEC §3)."""
+    try:
+        in_scope, reason = run_scope_check(text)
+    except EOFError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the REPL must survive a failed classification
+        print(format_error(exc))
+        if debug:
+            traceback.print_exc()
+        return
+    if in_scope:
+        # A review-ish request, but no file path was given.
+        reason = "לא צורף נתיב לקובץ ‎.py‎ לסקירה."
+    print(prompts.REFUSE_MESSAGE.format(reason=reason or "הבקשה אינה סקירת קוד פייתון."))
 
 
 def parse_review_args(rest: str) -> tuple[str, str, str | None]:

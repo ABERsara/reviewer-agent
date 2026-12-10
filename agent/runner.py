@@ -67,12 +67,41 @@ def run_review(
     except (ReviewerError, NotImplementedError):
         # Our own errors (and not-yet-built nodes) pass through untouched.
         raise
+    except EOFError:
+        # stdin ran out while answering a HITL prompt — not an LLM failure. Let the
+        # caller (the CLI) report "input ended" and exit cleanly (SPEC §10).
+        raise
     except KeyError as exc:
         raise _map_key_error(exc) from exc
     except Exception as exc:  # noqa: BLE001 - map any provider/runtime error to a readable one
         raise _map_provider_error(exc) from exc
 
     return _build_result(_final_values(graph, run_config))
+
+
+def run_scope_check(request: str, model: str | None = None) -> tuple[bool, str]:
+    """Classify a free-text request with the scope gate only (one LLM call).
+
+    Used by the CLI when the user types free text that is not a path: a general
+    question or a "write it for me" request is out of scope, so the CLI refuses
+    politely instead of treating the text as a file path (SPEC §3). Returns
+    ``(in_scope, reason)``; provider/key errors are mapped like a normal review.
+    """
+    from langchain_core.messages import HumanMessage
+
+    from agent import nodes
+
+    state = {"messages": [HumanMessage(content=request)], "task": ""}
+    run_config = {"configurable": {"model": model or config.DEFAULT_MODEL}}
+    try:
+        result = nodes.scope_gate(state, run_config)
+    except (ReviewerError, NotImplementedError):
+        raise
+    except KeyError as exc:
+        raise _map_key_error(exc) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise _map_provider_error(exc) from exc
+    return bool(result.get("in_scope", False)), str(result.get("scope_reason", ""))
 
 
 # ── Graph wiring (patched in tests to avoid a real LLM) ────────────────

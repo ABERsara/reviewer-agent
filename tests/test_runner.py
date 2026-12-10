@@ -253,3 +253,36 @@ def test_not_implemented_propagates(monkeypatch):
     _patch_graph(monkeypatch, _RaisingGraph(NotImplementedError("phase 2b")))
     with pytest.raises(NotImplementedError):
         runner.run_review("a.py", "t")
+
+
+def test_eof_during_review_propagates_not_mapped(monkeypatch):
+    # stdin running out mid-HITL raises EOFError; it must NOT be mapped to an LLM error
+    # (so the CLI can report "input ended" and exit cleanly, SPEC §10).
+    _patch_graph(monkeypatch, _RaisingGraph(EOFError("EOF when reading a line")))
+    with pytest.raises(EOFError):
+        runner.run_review("a.py", "t")
+
+
+# ── run_scope_check (free-text classification, SPEC §3) ────────────────
+
+
+def test_run_scope_check_returns_in_scope_and_reason(monkeypatch):
+    from agent import nodes
+
+    monkeypatch.setattr(
+        nodes, "scope_gate", lambda state, cfg: {"in_scope": False, "scope_reason": "general chat"}
+    )
+    in_scope, reason = runner.run_scope_check("what is the capital of France?")
+    assert in_scope is False
+    assert reason == "general chat"
+
+
+def test_run_scope_check_maps_missing_key(monkeypatch):
+    from agent import nodes
+
+    def boom(state, cfg):
+        raise KeyError("OPENROUTER_API_KEY")
+
+    monkeypatch.setattr(nodes, "scope_gate", boom)
+    with pytest.raises(ConfigError):
+        runner.run_scope_check("hello")

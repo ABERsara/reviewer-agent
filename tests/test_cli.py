@@ -183,7 +183,10 @@ def test_dispatch_review_calls_run_review(monkeypatch, capsys):
     assert "Ready for PR" in capsys.readouterr().out
 
 
-def test_free_text_is_treated_as_review_request(monkeypatch):
+def test_free_text_existing_path_is_reviewed(monkeypatch, tmp_path):
+    # Free text that IS an existing path is treated as a review target.
+    f = tmp_path / "app.py"
+    f.write_text("x = 1\n", encoding="utf-8")
     seen = {}
 
     def fake_run_review(path, task, model=None, on_event=None):
@@ -191,8 +194,48 @@ def test_free_text_is_treated_as_review_request(monkeypatch):
         return _result()
 
     monkeypatch.setattr(cli, "run_review", fake_run_review)
-    cli._dispatch("C:/some/path.py", [], debug=False)
-    assert seen == {"path": "C:/some/path.py", "task": ""}
+    cli._dispatch(str(f), [], debug=False)
+    assert seen == {"path": str(f), "task": ""}
+
+
+def test_is_existing_path():
+    assert cli._is_existing_path(__file__) is True
+    assert cli._is_existing_path("מה בירת צרפת?") is False
+    assert cli._is_existing_path("") is False
+
+
+def test_free_text_non_path_is_refused_via_scope_gate(monkeypatch, capsys):
+    # Free text that is not a path must NOT be treated as a path; it goes through the
+    # scope gate and is refused politely (SPEC §3) — never "Path does not exist".
+    def fake_run_review(*a, **k):  # must not be called
+        raise AssertionError("run_review should not run for out-of-scope free text")
+
+    monkeypatch.setattr(cli, "run_review", fake_run_review)
+    monkeypatch.setattr(cli, "run_scope_check", lambda text, model=None: (False, "general chat"))
+    cli._dispatch("מה בירת צרפת?", [], debug=False)
+    out = capsys.readouterr().out
+    assert "מצטער" in out  # polite refusal (role statement)
+    assert "general chat" in out  # the scope reason
+    assert "Path does not exist" not in out
+
+
+def test_free_text_review_request_without_file_refused(monkeypatch, capsys):
+    # A review-ish request with no file still gets a polite refusal naming the role.
+    monkeypatch.setattr(cli, "run_scope_check", lambda text, model=None: (True, ""))
+    cli._dispatch("please review my code", [], debug=False)
+    out = capsys.readouterr().out
+    assert "מצטער" in out
+    assert "נתיב" in out  # "send a path to a .py file"
+
+
+def test_run_review_command_reraises_eof(monkeypatch):
+    # EOFError (stdin ended during HITL) must propagate, not become an [ERROR] line.
+    def eof(*a, **k):
+        raise EOFError("EOF when reading a line")
+
+    monkeypatch.setattr(cli, "run_review", eof)
+    with pytest.raises(EOFError):
+        cli._run_review_command("app.py", [], debug=False)
 
 
 def test_review_error_does_not_crash_and_prints_error(monkeypatch, capsys):
@@ -247,3 +290,26 @@ def test_main_prints_banner_without_crashing(monkeypatch, capsys):
     rc = cli.main([])
     assert rc == 0
     assert "Reviewer Agent" in capsys.readouterr().out
+
+
+def test_main_eof_during_review_exits_cleanly(monkeypatch, capsys):
+    # A review command whose HITL input hits EOF (stdin ended) must exit cleanly with
+    # the "input ended" message, not a crash or an [ERROR] LLM line.
+    lines = iter(["review app.py"])
+
+    def fake_input(_prompt=""):
+        try:
+            return next(lines)
+        except StopIteration as stop:
+            raise EOFError from stop
+
+    monkeypatch.setattr("builtins.input", fake_input)
+    monkeypatch.setattr(
+        cli, "run_review", lambda *a, **k: (_ for _ in ()).throw(EOFError("mid-HITL"))
+    )
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    rc = cli.main([])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert cli.INPUT_ENDED_MSG in out
+    assert "[ERROR]" not in out
