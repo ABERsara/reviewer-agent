@@ -5,10 +5,10 @@
   "version": "1.0.0",
   "description": "A CLI agent that reviews Python code: it runs a static security scan, syntax/lint/test execution (with human approval), checks the code against the task and the project's own rule docs (RAG), and returns a scored Markdown report with the professional terms a junior developer should learn. It reviews only — it never writes the solution for the user.",
   "creator_name": "Sara Aber",
-  "contact": "<<FILL ME: contact email>>",
+  "contact": "sara.aber675@gmail.com",
   "download_url": "<<FILL AFTER RELEASE: https://github.com/ABERsara/reviewer-agent/releases/download/v1.0.0/agent.exe>>",
   "source_url": "https://github.com/ABERsara/reviewer-agent",
-  "license": "MIT",
+  "license": "All rights reserved",
   "ui_language": "he",
   "tags": ["code-review", "python", "langgraph", "cli", "education", "static-analysis", "rag"],
   "capabilities": {
