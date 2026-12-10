@@ -8,7 +8,9 @@ requires-python = ">=3.11,<3.13"
 line-length = 100
 target-version = "py312"
 # Fixtures intentionally contain lint issues and dangerous patterns (test data).
-extend-exclude = ["tests/fixtures"]
+# logs/v1.1-samples holds verbatim review reports; their embedded code blocks
+# must not be reformatted.
+extend-exclude = ["tests/fixtures", "logs/v1.1-samples"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP"]
